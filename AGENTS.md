@@ -224,7 +224,14 @@ The jitter buffer drains at the camera's own frame rate, up to 60 fps: the
 pipeline measures it from the frames' RTP-derived timestamps
 (`VideoFrameRateEstimator`), and the buffer keeps the same windows in time at any
 rate (`JitterBufferSizing`). Each new connection starts at 30 fps until its rate is
-known.
+known. A changed rate is reported only once it held for several frames, and the drain
+timer goes on from its last tick: a rate that flips on timestamp jitter must not hold
+up or drop frames.
+
+Decoded frames are put back in display order before the jitter buffer
+(`FrameDisplayOrder`, in the decoder's delivery gate), and only for a stream whose own
+bits say it can reorder them (`FrameReordering`). Cameras without B-frames may stamp
+frames out of order, so don't sort by timestamp alone.
 
 Demand matters. The RTSP pipeline should run only when an external app is using
 the virtual camera or the virtual microphone, or when in-app preview is enabled.
@@ -341,9 +348,9 @@ on `CameraSource`.
 
 ## ONVIF Connection Security
 
-`ONVIFClient` makes the app's only URL loads, and it enforces three per-camera
-gates. Make a saved camera's client with `StreamCoordinator.makeONVIFClient`,
-which passes the camera's `connectionPolicy`, and don't bypass the gates.
+`ONVIFClient` makes the app's only URL loads, and it enforces per-camera gates. Make a
+saved camera's client with `StreamCoordinator.makeONVIFClient`, which passes the
+camera's `connectionPolicy`, and don't bypass the gates.
 
 - TLS: a certificate macOS trusts is accepted, and so is exactly the one the
   user trusted for the camera (`ONVIFSourceInfo.pinnedCertificate`, a SHA-256
@@ -353,6 +360,11 @@ which passes the camera's `connectionPolicy`, and don't bypass the gates.
   nothing. `ONVIFClient` refuses plain HTTP to a host outside the local network
   (`ONVIFLocalNetwork`) unless the camera's Allow Unencrypted HTTP checkbox is
   on. Any other URL load added to the app must be HTTPS only.
+- Redirects: followed only to another path at the same scheme, host and port
+  (`ONVIFServerTrustDelegate`), since the checks above see only the first URL. The
+  delegate also has to answer the certificate challenge in the task's method:
+  `URLSession.bytes(for:)` doesn't call the session's one on macOS 27, and a stub
+  `URLProtocol` doesn't show it.
 - Identity: before anything signed goes to a camera's saved address, the
   resolve asks the device for its endpoint reference, unsigned. When another
   device answers (`ONVIFError.differentDevice`, see `ONVIFDeviceIdentity`), it

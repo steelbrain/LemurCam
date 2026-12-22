@@ -2,8 +2,36 @@
 
 ## Unreleased
 
+### Video and connections
+
+- Fixed dropped frames, short freezes and added delay with cameras whose frame rate isn't a whole number, or whose timestamps vary a little. LemurCam kept changing the rate it sends frames on at, up to several times a second.
+- Video with B-frames, which some cameras and recorders send, plays in order. It used to jump back and forth.
+- A camera you switch away from no longer stays shown as connected or reconnecting.
+- When a camera's stream fails, its last picture no longer covers the error in the preview.
+- LemurCam looks again for its virtual camera when macOS brings it back but can't yet say which device it is. The virtual camera could stay without a picture until LemurCam was restarted.
+- The preview in Settings no longer keeps a camera connected while LemurCam is hidden.
+
+### ONVIF cameras
+
+- Fixed ONVIF cameras with a self-signed HTTPS certificate failing without LemurCam asking whether to trust the certificate, and failing after you had trusted it. This was seen on macOS 27.
+- LemurCam no longer follows a camera's redirect to another address. It sent the camera's login there too, even over plain HTTP outside your local network.
+- Cameras that close the connection after each reply no longer fail with "The network connection was lost".
+- A camera that moved to a new IP address is found again when another device at its old address answers with a web page, and when the camera doesn't always write its device ID the same way.
+- A device on your network can no longer make LemurCam use gigabytes of memory with a small, specially made reply.
+- A host name typed with full-width dots is recognized as outside your local network, so LemurCam asks before sending a login to it over plain HTTP.
+- A user name and password in an ONVIF URL are moved to the login fields, as they are for an RTSP URL. They were dropped.
+- You can save a camera's name or login after Fetch Profiles fails, such as when the camera is off.
+- In Discover Cameras, going back and picking another camera no longer keeps the first one's name.
+
 ### Other
 
+- Picking None as the camera is remembered. The first camera was active again the next time LemurCam opened.
+- Quit LemurCam and Restart LemurCam work while a window is asking something, such as when you add a camera.
+- Logging out, restarting or shutting down your Mac is no longer held up by the question whether to quit while the camera is in use.
+- LemurCam opens from Applications while a copy outside it is still showing its message to move it there.
+- LemurCam no longer asks you to restart your Mac when restarting the app is enough.
+- The Logs pane no longer slows LemurCam down once the log is full.
+- The Settings window opens in the middle of the screen the first time.
 - Fixed LemurCam crashing after it had been running for a while, from a few hours to several days. Each line it logged used a little more memory and made the next one slower, until one crashed the app.
 
 ## v1.7
