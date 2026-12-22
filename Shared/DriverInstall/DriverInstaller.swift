@@ -83,6 +83,7 @@ internal struct DriverInstaller {
         }
         // Out of the scanned directory in one rename; the deferred removal then
         // deletes it from the private staging directory without following symlinks.
+        Files.clearFlags(of: Files.Entry(bundleName), in: plugins)
         try Files.check(
             renameatx_np(plugins, bundleName, staging.descriptor, bundleName, UInt32(RENAME_EXCL)),
             "move \(bundleName) out of the plug-ins directory"
@@ -182,6 +183,7 @@ internal struct DriverInstaller {
     /// rename when nothing is installed.
     private func moveIntoPlace(from staging: Int32, plugins: Int32) throws {
         let swap = try Files.status(at: plugins, Files.Entry(bundleName)) != nil
+        if swap { Files.clearFlags(of: Files.Entry(bundleName), in: plugins) }
         let flags = UInt32(swap ? RENAME_SWAP : RENAME_EXCL)
         if renameatx_np(staging, bundleName, plugins, bundleName, flags) == 0 { return }
         guard swap, errno == ENOTSUP || errno == EINVAL else {

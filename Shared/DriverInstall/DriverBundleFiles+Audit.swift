@@ -171,12 +171,19 @@ extension DriverBundleFiles {
         if unlinkat(parent, entry.bytes, flags) == 0 || errno == ENOENT { return }
         guard errno == EPERM else { throw failure("remove \(path)") }
         fchflags(parent, 0)
-        let target = openat(parent, entry.bytes, O_RDONLY | O_SYMLINK | O_NONBLOCK | O_CLOEXEC)
-        if target >= 0 {
-            fchflags(target, 0)
-            close(target)
-        }
+        clearFlags(of: entry, in: parent)
         if unlinkat(parent, entry.bytes, flags) == 0 || errno == ENOENT { return }
         throw failure("remove \(path)")
+    }
+
+    /// Clears the file flags of an entry, not of what a symlink points at. One locked in
+    /// Finder (Get Info > Locked sets the user-immutable flag) can't be renamed or
+    /// removed, not even by root. Best effort: the call it was in the way of reports
+    /// what is still wrong.
+    static func clearFlags(of entry: Entry, in parent: Int32) {
+        let target = openat(parent, entry.bytes, O_RDONLY | O_SYMLINK | O_NONBLOCK | O_CLOEXEC)
+        guard target >= 0 else { return }
+        fchflags(target, 0)
+        close(target)
     }
 }

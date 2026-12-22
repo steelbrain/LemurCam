@@ -192,6 +192,20 @@ internal final class DriverInstallerTests: XCTestCase {
         XCTAssertFalse(try scratch.installer().uninstall(), "nothing left to remove")
     }
 
+    func testACopyLockedInFinderIsReplacedAndRemoved() throws {
+        let scratch = try Scratch()
+        let installer = scratch.installer()
+        try installer.install(from: scratch.source(version: "4"))
+        try Support.check(chflags(scratch.installedPath, UInt32(UF_IMMUTABLE)))
+
+        try installer.install(from: scratch.source(version: "5"))
+        XCTAssertEqual(installer.installedVersion(), "5")
+        try Support.check(chflags(scratch.installedPath, UInt32(UF_IMMUTABLE)))
+
+        XCTAssertTrue(try installer.uninstall())
+        XCTAssertEqual(try scratch.pluginsEntries(), [], "no staging left behind either")
+    }
+
     func testPluginsDirectoryWritableByOthersIsRefused() throws {
         let scratch = try Scratch()
         try Support.check(chmod(scratch.plugins, 0o777))
