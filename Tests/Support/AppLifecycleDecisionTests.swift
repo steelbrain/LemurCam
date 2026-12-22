@@ -1,3 +1,4 @@
+import AppKit
 @testable import LemurCam
 import XCTest
 
@@ -11,30 +12,81 @@ internal final class AppLifecycleDecisionTests: XCTestCase {
 
     func testPromptsOnlyForAFinishedLaunchWithConsumersAndNoRelaunch() {
         XCTAssertEqual(
-            TerminationDecision.evaluate(hasFinishedLaunching: true, isRelaunching: false, hasExternalConsumers: true),
+            TerminationDecision.evaluate(
+                hasFinishedLaunching: true, isRelaunching: false, isSessionEnding: false, hasExternalConsumers: true
+            ),
             .confirmCameraInUse
         )
     }
 
     func testQuitsWithoutPromptWhenNoExternalConsumer() {
         XCTAssertEqual(
-            TerminationDecision.evaluate(hasFinishedLaunching: true, isRelaunching: false, hasExternalConsumers: false),
+            TerminationDecision.evaluate(
+                hasFinishedLaunching: true, isRelaunching: false, isSessionEnding: false, hasExternalConsumers: false
+            ),
             .terminateNow
         )
     }
 
     func testRelaunchSkipsPromptEvenWithConsumers() {
         XCTAssertEqual(
-            TerminationDecision.evaluate(hasFinishedLaunching: true, isRelaunching: true, hasExternalConsumers: true),
+            TerminationDecision.evaluate(
+                hasFinishedLaunching: true, isRelaunching: true, isSessionEnding: false, hasExternalConsumers: true
+            ),
             .terminateNow
         )
     }
 
     func testLaunchGuardQuitSkipsPromptEvenWithConsumers() {
         XCTAssertEqual(
-            TerminationDecision.evaluate(hasFinishedLaunching: false, isRelaunching: false, hasExternalConsumers: true),
+            TerminationDecision.evaluate(
+                hasFinishedLaunching: false, isRelaunching: false, isSessionEnding: false, hasExternalConsumers: true
+            ),
             .terminateNow
         )
+    }
+
+    /// Logging out or restarting the Mac ends the app using the camera too.
+    func testEndingTheSessionSkipsPromptEvenWithConsumers() {
+        XCTAssertEqual(
+            TerminationDecision.evaluate(
+                hasFinishedLaunching: true, isRelaunching: false, isSessionEnding: true, hasExternalConsumers: true
+            ),
+            .terminateNow
+        )
+    }
+
+    func testOnlyALogoutRestartOrShutdownQuitEndsTheSession() {
+        let endings = [
+            kAELogOut, kAEReallyLogOut, kAERestart, kAEShutDown, kAEShowRestartDialog, kAEShowShutdownDialog
+        ]
+        for reason in endings {
+            XCTAssertTrue(QuitReason.isSessionEnding(quitEvent(reason: OSType(reason))), "\(reason)")
+        }
+        XCTAssertFalse(QuitReason.isSessionEnding(quitEvent(reason: OSType(kAEQuitAll))))
+        XCTAssertFalse(QuitReason.isSessionEnding(quitEvent(reason: nil)), "the Dock's Quit gives no reason")
+        XCTAssertFalse(QuitReason.isSessionEnding(nil), "the app's own Quit has no event")
+    }
+
+    private func quitEvent(reason: OSType?) -> NSAppleEventDescriptor {
+        let event = NSAppleEventDescriptor(
+            eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEQuitApplication),
+            targetDescriptor: nil, returnID: AEReturnID(kAutoGenerateReturnID),
+            transactionID: AETransactionID(kAnyTransactionID)
+        )
+        if let reason {
+            event.setAttribute(NSAppleEventDescriptor(enumCode: reason), forKeyword: AEKeyword(kAEQuitReason))
+        }
+        return event
+    }
+
+    /// AppKit drops a quit while such a window is modal, before asking the delegate.
+    @MainActor
+    func testQuittingIsAllowedWhileASheetOrAlertShows() {
+        let sheet = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+        XCTAssertTrue(sheet.preventsApplicationTerminationWhenModal, "AppKit's default")
+        NSApplication.allowTermination(whileShowing: [sheet])
+        XCTAssertFalse(sheet.preventsApplicationTerminationWhenModal)
     }
 
     // MARK: - Duplicate-instance guard
@@ -54,6 +106,17 @@ internal final class AppLifecycleDecisionTests: XCTestCase {
         // briefly after it exits; it must not make the new instance quit.
         let instances = [RunningInstance(pid: 20, isAlive: false), RunningInstance(pid: 10, isAlive: true)]
         XCTAssertNil(LaunchGuardDecision.existingInstance(currentPID: 10, instances: instances))
+    }
+
+    /// A copy opened from Downloads still showed its "Move to Applications" alert, and
+    /// the copy the user had moved to /Applications quit in favor of it.
+    func testACopyOutsideApplicationsDoesNotBlockTheInstalledOne() {
+        let installed = RunningInstance(pid: 10, isAlive: true, bundlePath: "/Applications/LemurCam.app")
+        let downloaded = RunningInstance(pid: 20, isAlive: true, bundlePath: "/Users/someone/Downloads/LemurCam.app")
+        let instances = [downloaded, installed]
+        XCTAssertNil(LaunchGuardDecision.existingInstance(currentPID: 10, instances: instances))
+        XCTAssertEqual(LaunchGuardDecision.existingInstance(currentPID: 20, instances: instances), 10)
+        XCTAssertEqual(LaunchGuardDecision.existingInstance(currentPID: 30, instances: instances), 10)
     }
 
     // MARK: - Launch location

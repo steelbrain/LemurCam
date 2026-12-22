@@ -2,6 +2,15 @@ import AppKit
 import SwiftUI
 
 extension AppDelegate {
+    /// Identifies the running app by marketing version and build number. Guided
+    /// setup completion is scoped to this string; any change resets it.
+    static var appVersionIdentity: String {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info?["CFBundleVersion"] as? String ?? "?"
+        return "\(short) (\(build))"
+    }
+
     /// A custom About window. We don't use `orderFrontStandardAboutPanel` because
     /// the standard panel's credits text view doesn't reliably make links
     /// clickable; `AboutView` uses SwiftUI `Link`s that always open in the browser.

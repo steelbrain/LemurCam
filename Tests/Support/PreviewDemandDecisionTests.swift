@@ -15,10 +15,10 @@ internal final class PreviewDemandDecisionTests: XCTestCase {
     ]
 
     private func isPreviewNeeded(
-        popoverOpen: Bool, cameraStatus: CameraExtensionStatus, settingsPane: SettingsTab?
+        popoverOpen: Bool, cameraStatus: CameraExtensionStatus, settingsPane: SettingsTab?, isAppHidden: Bool = false
     ) -> Bool {
         PreviewDemandDecision.isPreviewNeeded(
-            popoverOpen: popoverOpen, cameraStatus: cameraStatus, settingsPane: settingsPane
+            popoverOpen: popoverOpen, cameraStatus: cameraStatus, settingsPane: settingsPane, isAppHidden: isAppHidden
         )
     }
 
@@ -75,6 +75,17 @@ internal final class PreviewDemandDecisionTests: XCTestCase {
                 )
             }
         }
+    }
+
+    /// Hiding the app closes no window, so Settings left on Preview kept the camera
+    /// connected with nothing on screen. The popover can open while the app is hidden.
+    func testAHiddenSettingsWindowHasNoDemand() {
+        XCTAssertFalse(
+            isPreviewNeeded(popoverOpen: false, cameraStatus: .ready, settingsPane: .preview, isAppHidden: true)
+        )
+        XCTAssertTrue(
+            isPreviewNeeded(popoverOpen: true, cameraStatus: .ready, settingsPane: .preview, isAppHidden: true)
+        )
     }
 
     func testPopoverKeepsDemandWhateverSettingsShows() {

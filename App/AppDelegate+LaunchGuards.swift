@@ -40,7 +40,8 @@ extension AppDelegate {
         let instances = runningApps.map { app in
             RunningInstance(
                 pid: app.processIdentifier,
-                isAlive: !app.isTerminated && kill(app.processIdentifier, 0) == 0
+                isAlive: !app.isTerminated && kill(app.processIdentifier, 0) == 0,
+                bundlePath: app.bundleURL?.path
             )
         }
         guard let existingPID = LaunchGuardDecision.existingInstance(
@@ -139,13 +140,20 @@ internal struct RunningInstance: Equatable {
     let pid: pid_t
     /// False once the process has exited, even if LaunchServices still lists it.
     let isAlive: Bool
+    /// Where it runs from, when known.
+    var bundlePath: String?
 }
 
 internal enum LaunchGuardDecision {
     /// The live instance (other than this one) the new launch should defer to,
-    /// or nil to continue launching.
+    /// or nil to continue launching. Not one running from outside /Applications: all
+    /// it does is ask to be moved there, and deferring to it kept the copy the user
+    /// had just moved from opening.
     static func existingInstance(currentPID: pid_t, instances: [RunningInstance]) -> pid_t? {
-        instances.first { $0.pid != currentPID && $0.isAlive }?.pid
+        instances.first { instance in
+            instance.pid != currentPID && instance.isAlive
+                && instance.bundlePath.flatMap(LaunchLocationDecision.problem(bundlePath:)) == nil
+        }?.pid
     }
 }
 
@@ -164,14 +172,50 @@ internal enum TerminationDecision: Equatable {
     ///     prompt there could only be cancelled into a UI-less process.
     ///   - isRelaunching: the user asked to restart; prompting would stall the
     ///     relaunch, which waits for this process to exit.
+    ///   - isSessionEnding: the Mac is logging out, restarting or shutting down, which
+    ///     ends the app using the camera too; prompting would hold that up.
     ///   - hasExternalConsumers: an external app is streaming from the camera.
     static func evaluate(
         hasFinishedLaunching: Bool,
         isRelaunching: Bool,
+        isSessionEnding: Bool,
         hasExternalConsumers: Bool
     ) -> Self {
-        guard hasFinishedLaunching, !isRelaunching, hasExternalConsumers else { return .terminateNow }
+        guard hasFinishedLaunching, !isRelaunching, !isSessionEnding, hasExternalConsumers else {
+            return .terminateNow
+        }
         return .confirmCameraInUse
+    }
+}
+
+/// Why macOS asked the app to quit, from the Apple event that did.
+internal enum QuitReason {
+    private static let sessionEndings = [
+        kAELogOut, kAEReallyLogOut, kAEShowRestartDialog, kAERestart, kAEShowShutdownDialog, kAEShutDown
+    ].map { OSType($0) }
+
+    /// Whether `event` is a quit sent because the user is logging out, restarting or
+    /// shutting down. False for the app's own quit, which has no event or no reason.
+    static func isSessionEnding(_ event: NSAppleEventDescriptor?) -> Bool {
+        guard let event, event.eventID == AEEventID(kAEQuitApplication) else { return false }
+        let keyword = AEKeyword(kAEQuitReason)
+        guard let reason = event.attributeDescriptor(forKeyword: keyword)
+            ?? event.paramDescriptor(forKeyword: keyword) else { return false }
+        return sessionEndings.contains(reason.enumCodeValue) || sessionEndings.contains(reason.typeCodeValue)
+    }
+}
+
+extension NSApplication {
+    /// Quits even while a window shows a sheet or an alert (adding a camera, removing
+    /// the microphone). AppKit otherwise ignores the quit without asking the delegate,
+    /// so Quit and Restart did nothing.
+    func terminateWithSheetsOpen() {
+        Self.allowTermination(whileShowing: windows)
+        terminate(nil)
+    }
+
+    static func allowTermination(whileShowing windows: [NSWindow]) {
+        for window in windows { window.preventsApplicationTerminationWhenModal = false }
     }
 }
 
@@ -227,7 +271,8 @@ internal enum RelaunchCommand {
 extension AppDelegate {
     /// Restart LemurCam: start the relauncher, then quit without the "Camera in Use"
     /// prompt. If the relauncher can't start, stay running rather than quit with no
-    /// new instance coming.
+    /// new instance coming. If the quit doesn't happen, stop the relauncher, which
+    /// would otherwise open a second copy once its wait ran out.
     func relaunch() {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: RelaunchCommand.shellPath)
@@ -245,7 +290,10 @@ extension AppDelegate {
             return
         }
         isRelaunching = true
-        NSApp.terminate(nil)
+        NSApp.terminateWithSheetsOpen()
+        Log.app.error("Restart did not quit the app")
+        isRelaunching = false
+        task.terminate()
     }
 }
 

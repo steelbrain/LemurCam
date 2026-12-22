@@ -86,11 +86,13 @@ internal enum PreviewDemandDecision {
     ///   - popoverOpen: the menu bar popover is showing.
     ///   - cameraStatus: the camera's setup status, which picks what the popover shows.
     ///   - settingsPane: the pane the Settings window shows, or nil when it's closed.
+    ///   - isAppHidden: the app is hidden (Command-H, or another app's Hide Others),
+    ///     and an open Settings window with it.
     static func isPreviewNeeded(
-        popoverOpen: Bool, cameraStatus: CameraExtensionStatus, settingsPane: SettingsTab?
+        popoverOpen: Bool, cameraStatus: CameraExtensionStatus, settingsPane: SettingsTab?, isAppHidden: Bool
     ) -> Bool {
         let popoverShowsPreview = popoverOpen && ExtensionState(cameraStatus: cameraStatus).showsLivePreview
-        return popoverShowsPreview || settingsPane == .preview
+        return popoverShowsPreview || (settingsPane == .preview && !isAppHidden)
     }
 }
 

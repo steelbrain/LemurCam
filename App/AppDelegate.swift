@@ -206,6 +206,7 @@ internal final class AppDelegate: NSObject, NSApplicationDelegate {
         let decision = TerminationDecision.evaluate(
             hasFinishedLaunching: hasFinishedLaunching,
             isRelaunching: isRelaunching,
+            isSessionEnding: QuitReason.isSessionEnding(NSAppleEventManager.shared().currentAppleEvent),
             hasExternalConsumers: streamCoordinator?.hasExternalConsumers ?? false
         )
         guard decision == .confirmCameraInUse else { return .terminateNow }
@@ -222,7 +223,7 @@ internal final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func quitApp() {
-        NSApp.terminate(nil)
+        NSApp.terminateWithSheetsOpen()
     }
 
 }
@@ -267,6 +268,8 @@ extension AppDelegate {
         )
         window.title = "Settings"
         window.contentView = NSHostingView(rootView: view)
+        // Where it opens the first time; a frame saved since replaces it.
+        window.center()
         window.setFrameAutosaveName("LemurCamSettings")
         window.isReleasedWhenClosed = false
         window.delegate = self
@@ -333,9 +336,14 @@ extension AppDelegate {
         streamCoordinator?.previewStore.isPreviewEnabled = PreviewDemandDecision.isPreviewNeeded(
             popoverOpen: isPopoverOpen,
             cameraStatus: setupCoordinator.cameraStatus,
-            settingsPane: settingsWindow == nil ? nil : settingsNavigation.selection
+            settingsPane: settingsWindow == nil ? nil : settingsNavigation.selection,
+            isAppHidden: NSApp.isHidden
         )
     }
+
+    func applicationDidHide(_: Notification) { updatePreviewDemand() }
+
+    func applicationDidUnhide(_: Notification) { updatePreviewDemand() }
 
     /// Present (or tear down) the proactive launch banner based on the current
     /// camera state. The banner is for users who never open a window after an
@@ -422,15 +430,6 @@ extension AppDelegate {
             if openCameras { presentSettings(showing: .cameras) }
             setupWindow?.performClose(nil)
         }
-    }
-
-    /// Identifies the running app by marketing version and build number. Guided
-    /// setup completion is scoped to this string; any change resets it.
-    private static var appVersionIdentity: String {
-        let info = Bundle.main.infoDictionary
-        let short = info?["CFBundleShortVersionString"] as? String ?? "?"
-        let build = info?["CFBundleVersion"] as? String ?? "?"
-        return "\(short) (\(build))"
     }
 
 }

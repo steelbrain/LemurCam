@@ -89,9 +89,9 @@ internal struct HelpView: View {
             symbol: "slider.horizontal.3",
             title: "Tune the picture",
             body: """
-            Resolution and frame rate live in **Settings ▸ General**. Because the \
-            virtual camera locks its format when it starts, a change takes effect after \
-            you restart LemurCam.
+            Resolution and frame rate live in **Settings ▸ General**. A change applies \
+            right away, or once no app is using the camera. An app that picks its own \
+            format keeps it until the next change.
             """
         ),
         HelpTopic(
