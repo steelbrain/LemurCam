@@ -44,6 +44,12 @@ internal enum CMIODeviceList: Equatable, Sendable {
         guard case .read(let deviceIDs, _) = self else { return true }
         return deviceIDs.contains(deviceID)
     }
+
+    /// Whether the list was read and holds no device at all.
+    var isEmpty: Bool {
+        guard case .read(let deviceIDs, _) = self else { return false }
+        return deviceIDs.isEmpty
+    }
 }
 
 internal final class CMIOStreamQueueResources: Sendable {
@@ -99,7 +105,9 @@ internal final class LemurCamStreamState: Sendable {
         /// The list couldn't be read, or none of its devices could be identified as
         /// LemurCam's (a UID read failed) while it may still hold the cached device.
         /// Nothing shows the device went away, so its IDs and sink stream are kept;
-        /// read the list again.
+        /// read the list again. Also when no device is cached and one of the listed
+        /// devices may be LemurCam's, back from being replaced: no other change need
+        /// follow to find it by.
         case recheck
         /// The cached device went away. Its IDs and sink stream are dropped, and its
         /// sink queue drained; wait for the device to come back.
@@ -134,8 +142,8 @@ internal final class LemurCamStreamState: Sendable {
         var discoveryRequested = false
         /// A retry timer is armed; keeps duplicate timers from stacking up.
         var retryScheduled = false
-        /// Rechecks asked for since the cached device was last identified in the
-        /// device list (`DeviceListChangeAction.recheck`); bounds them.
+        /// Rechecks asked for since LemurCam's device was last identified in the
+        /// device list or dropped (`DeviceListChangeAction.recheck`); bounds them.
         var rechecks = 0
         /// Sink queues of dropped devices that may still be listed, so CMIO may still
         /// be dequeuing from them. Each leaves once a readable device list no longer
@@ -164,6 +172,22 @@ internal final class LemurCamStreamState: Sendable {
         mutating func armDiscovery() {
             discoveryPending = true
             setupRetries = 0
+            rechecks = 0
+        }
+
+        /// What the device list `list` means while no device is cached. A discovery
+        /// that is still wanted retries on its own, and needs no recheck.
+        mutating func applyDeviceListWithoutDevice(
+            _ list: CMIODeviceList, maxRechecks: Int
+        ) -> DeviceListChangeAction {
+            guard discoveryRequested, !isDiscovering else { return .unchanged }
+            if list.lemurDeviceID != nil {
+                armDiscovery()
+                return .rediscover
+            }
+            guard !discoveryPending, !list.isEmpty, rechecks < maxRechecks else { return .unchanged }
+            rechecks += 1
+            return .recheck
         }
 
         /// What the device list `list` means for the cached device `cachedDeviceID`.
@@ -374,14 +398,10 @@ extension LemurCamStreamState {
         _ list: CMIODeviceList, maxRechecks: Int = Tuning.maxSetupRetries
     ) -> DeviceListChangeAction {
         let (action, unlistedQueues) = state.withLock { state in
-            let action: DeviceListChangeAction
-            if let cachedDeviceID = state.deviceID {
-                action = state.applyDeviceList(list, cachedDeviceID: cachedDeviceID, maxRechecks: maxRechecks)
-            } else if state.discoveryRequested, list.lemurDeviceID != nil, !state.isDiscovering {
-                state.armDiscovery()
-                action = .rediscover
+            let action = if let cachedDeviceID = state.deviceID {
+                state.applyDeviceList(list, cachedDeviceID: cachedDeviceID, maxRechecks: maxRechecks)
             } else {
-                action = .unchanged
+                state.applyDeviceListWithoutDevice(list, maxRechecks: maxRechecks)
             }
             return (action, state.takeRetiredQueues(unlistedIn: list))
         }

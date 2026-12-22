@@ -45,8 +45,20 @@ internal final class CameraRestartMarkerTests: XCTestCase {
     func testClearRemovesTheMarker() throws {
         let defaults = try freshDefaults("clear")
         CameraRestartMarker(defaults: defaults).record(version: "5")
-        CameraRestartMarker(defaults: defaults).clear()
+        var next = CameraRestartMarker(defaults: defaults)
+        next.clear()
         XCTAssertNil(CameraRestartMarker(defaults: defaults).previousRequestedVersion)
+    }
+
+    /// The camera went live after the restart, then lost its device in the same launch.
+    /// The restart had worked, so the next step is another one, not a Mac restart.
+    func testClearForgetsThePriorLaunchsRestartAtOnce() throws {
+        let defaults = try freshDefaults("clear-this-launch")
+        CameraRestartMarker(defaults: defaults).record(version: "5")
+        var next = CameraRestartMarker(defaults: defaults)
+        XCTAssertTrue(next.wasRestartAlreadyTried(forBundled: "5"))
+        next.clear()
+        XCTAssertFalse(next.wasRestartAlreadyTried(forBundled: "5"))
     }
 
     func testNilVersionIsNeverTreatedAsTried() throws {

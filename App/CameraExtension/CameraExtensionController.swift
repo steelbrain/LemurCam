@@ -100,7 +100,7 @@ internal final class CameraExtensionController: NSObject {
 
     /// Persisted marker driving the stuck-app-restart → reboot escalation. Snapshots
     /// the prior launch's value at init; see `applyEnabledState`.
-    private let restartMarker: CameraRestartMarker
+    private var restartMarker: CameraRestartMarker
 
     /// Live CMIO device-list listener: re-derives status the moment our virtual
     /// camera registers, so enablement converges to `ready` without waiting out the

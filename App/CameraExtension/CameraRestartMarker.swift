@@ -12,8 +12,9 @@ internal struct CameraRestartMarker {
     private static let key = "LemurCam.cameraRestartRequestedVersion"
 
     /// The bundled version we last asked the user to relaunch for, captured at init
-    /// (i.e. reflecting a prior launch, not anything recorded this launch).
-    let previousRequestedVersion: String?
+    /// (i.e. reflecting a prior launch, not anything recorded this launch). Nil once
+    /// cleared: that restart worked.
+    private(set) var previousRequestedVersion: String?
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
@@ -33,7 +34,10 @@ internal struct CameraRestartMarker {
         defaults.set(version, forKey: Self.key)
     }
 
-    func clear() {
+    /// The camera is live, so the restart asked for before this launch worked. A later
+    /// problem in this launch asks for an app restart again, not for a Mac restart.
+    mutating func clear() {
         defaults.removeObject(forKey: Self.key)
+        previousRequestedVersion = nil
     }
 }

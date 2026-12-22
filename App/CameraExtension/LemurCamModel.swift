@@ -239,7 +239,7 @@ internal final class LemurCamModel: Sendable {
         case .unchanged:
             return
         case .recheck:
-            Log.ipc.info("Couldn't identify the virtual camera in the CMIO device list; keeping its IDs, reading again")
+            Log.ipc.info("Couldn't identify the virtual camera in the CMIO device list; reading it again")
             // Ordered with discovery passes and listener callbacks, like a change.
             discoveryQueue.asyncAfter(deadline: .now() + Tuning.setupRetryDelay) { [weak self] in
                 self?.deviceListChanged()
