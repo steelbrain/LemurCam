@@ -66,6 +66,23 @@ internal final class DualLoggerTests: XCTestCase {
 
         XCTAssertTrue(recorder.snapshot().isEmpty)
     }
+
+    /// Each line used to leave the sink wrapped in one more closure, so calling it
+    /// took more stack every time, until a log line overflowed its thread's stack
+    /// and crashed the app.
+    func testLoggingDoesNotDeepenTheSinksCallStack() {
+        let depths = OSAllocatedUnfairLock<[Int]>(initialState: [])
+        DualLogger.onEmit = { _, _, _ in
+            let depth = Thread.callStackReturnAddresses.count
+            depths.withLock { $0.append(depth) }
+        }
+        let log = DualLogger(subsystem: "s", category: "c")
+        for _ in 0..<20 { log.info("x") }
+
+        let recorded = depths.withLock { $0 }
+        XCTAssertEqual(recorded.count, 20)
+        XCTAssertEqual(Set(recorded).count, 1, "the stack depth changed from line to line: \(recorded)")
+    }
 }
 
 private final class EventRecorder: Sendable {

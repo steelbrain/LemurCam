@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Other
+
+- Fixed LemurCam crashing after it had been running for a while, from a few hours to several days. Each line it logged used a little more memory and made the next one slower, until one crashed the app.
+
 ## v1.7
 
 ### New

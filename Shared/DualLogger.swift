@@ -50,16 +50,21 @@ internal struct DualLogger {
 }
 
 private final class DualLoggerSink: Sendable {
-    private typealias Callback = @Sendable (String, String, String) -> Void
+    /// Holds the closure in a struct because a closure must not be the lock's state
+    /// itself: `withLock` is generic, so each read would convert the closure and
+    /// store it back wrapped in one more, until calling it overflowed the stack.
+    private struct State {
+        var callback: (@Sendable (String, String, String) -> Void)?
+    }
 
-    private let callback = OSAllocatedUnfairLock<Callback?>(initialState: nil)
+    private let state = OSAllocatedUnfairLock<State>(initialState: State())
 
     var value: (@Sendable (String, String, String) -> Void)? {
         get {
-            callback.withLock { $0 }
+            state.withLock { $0.callback }
         }
         set {
-            callback.withLock { $0 = newValue }
+            state.withLock { $0.callback = newValue }
         }
     }
 }

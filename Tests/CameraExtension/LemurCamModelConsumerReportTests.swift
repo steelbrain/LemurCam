@@ -120,4 +120,20 @@ internal final class LemurCamModelConsumerReportTests: XCTestCase {
         XCTAssertEqual(fixture.reports, [false, false])
         XCTAssertEqual(fixture.listReads, 1)
     }
+
+    /// Reading the handler used to leave it wrapped in one more closure each time,
+    /// so every report took more stack than the one before.
+    func testReportingDoesNotDeepenTheHandlersCallStack() {
+        let model = Fixture().model
+        let depths = OSAllocatedUnfairLock<[Int]>(initialState: [])
+        model.onExternalConsumerChange = { _ in
+            let depth = Thread.callStackReturnAddresses.count
+            depths.withLock { $0.append(depth) }
+        }
+        for _ in 0..<20 { model.onExternalConsumerChange?(false) }
+
+        let recorded = depths.withLock { $0 }
+        XCTAssertEqual(recorded.count, 20)
+        XCTAssertEqual(Set(recorded).count, 1, "the stack depth changed from report to report: \(recorded)")
+    }
 }

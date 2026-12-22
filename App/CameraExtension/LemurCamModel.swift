@@ -36,8 +36,14 @@ internal final class LemurCamModel: Sendable {
     /// Released with the model, which removes their observers.
     private let consumerNotifications = OSAllocatedUnfairLock<AnyObject?>(uncheckedState: nil)
 
-    private let externalConsumerHandler = OSAllocatedUnfairLock<(@MainActor @Sendable (Bool) -> Void)?>(
-        initialState: nil
+    /// A struct, since a closure that is itself a lock's state gets wrapped in one
+    /// more closure on every read (see `DualLoggerSink`).
+    private struct ExternalConsumerHandler {
+        var onChange: (@MainActor @Sendable (Bool) -> Void)?
+    }
+
+    private let externalConsumerHandler = OSAllocatedUnfairLock<ExternalConsumerHandler>(
+        initialState: ExternalConsumerHandler()
     )
 
     /// Told on the main thread whether an external app is using the virtual camera,
@@ -48,8 +54,8 @@ internal final class LemurCamModel: Sendable {
     /// probe's answer, which also decides whether the sink stream starts. Set by
     /// `StreamCoordinator`, so its camera demand agrees with the sink stream.
     var onExternalConsumerChange: (@MainActor @Sendable (Bool) -> Void)? {
-        get { externalConsumerHandler.withLock { $0 } }
-        set { externalConsumerHandler.withLock { $0 = newValue } }
+        get { externalConsumerHandler.withLock { $0.onChange } }
+        set { externalConsumerHandler.withLock { $0.onChange = newValue } }
     }
 
     /// `consumerObserver` registers for the extension's consumer notifications,
