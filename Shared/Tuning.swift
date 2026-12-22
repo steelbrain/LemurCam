@@ -119,6 +119,11 @@ internal enum Tuning {
     /// `jitterBufferCapacity`.
     static let jitterBufferPrimingThreshold: Int = 6
 
+    /// While the jitter buffer fills up again after it ran empty, one drain tick in this
+    /// many sends the last frame again instead of the next one: at 30 fps the 200 ms
+    /// are back in under a second, at three quarters of the speed (`JitterRefill`).
+    static let jitterBufferRefillTicks = 4
+
     /// Window (seconds) over which the jitter buffer watches its lowest depth. If the
     /// depth never fell to the priming level within a window, the frames above it
     /// were never needed and the oldest are dropped down to that level, so a burst
@@ -156,6 +161,11 @@ internal enum Tuning {
     /// once a whole window is measured. A keyframe stamped late moves the measured rate
     /// for a frame or two, while it is the newest or the oldest in the window.
     static let frameRateConfirmationFrames = 15
+
+    /// Frames after which `FrameDisplayOrder` forgets how far ahead the stream sent one:
+    /// 10 s at 30 fps. Longer than B-frames stay away in a stream that has them, since
+    /// the first ones after that are dropped.
+    static let frameReorderMemoryFrames = 300
 
     /// A gap (seconds) between two frames' timestamps beyond which the measurement
     /// starts over: the camera restarted its clock, or the stream was interrupted.

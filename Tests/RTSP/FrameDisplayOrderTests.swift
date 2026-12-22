@@ -81,4 +81,28 @@ internal final class FrameDisplayOrderTests: XCTestCase {
             XCTAssertEqual(out, [30] + Array(100..<160), "\(step) s back")
         }
     }
+
+    /// Set back by less than the frames remembered, the clock looks like frames sent far
+    /// ahead. The stream then stayed that many frames late until the next reconnect.
+    func testAClockSetBackALittleDoesNotDelayTheStreamForGood() {
+        var order = FrameDisplayOrder<Int>()
+        _ = shown(sentWithTwoBFrames(groups: 10), in: &order)
+        XCTAssertEqual(order.depth, 1)
+
+        for frame in sentWithTwoBFrames(groups: 150) {
+            _ = order.add(frame, at: 1000 + Double(30 - 9 + frame) / 30, mayReorder: true)
+        }
+        XCTAssertEqual(order.depth, 1)
+    }
+
+    /// B-frames that stay away for a while are still in order when they come back.
+    func testBFramesThatComeBackAreStillInOrder() {
+        var order = FrameDisplayOrder<Int>()
+        let start = sentWithTwoBFrames(groups: 10)
+        let still = Array(31..<131)
+        let back = sentWithTwoBFrames(groups: 10).dropFirst().map { $0 + 130 }
+
+        let out = shown(start + still + back, in: &order)
+        XCTAssertEqual(out, [0] + Array(3..<160))
+    }
 }

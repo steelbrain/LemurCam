@@ -1,3 +1,4 @@
+import CoreMedia
 import CoreVideo
 import Foundation
 import IPCamKit
@@ -77,10 +78,20 @@ internal final class RTSPStreamPipeline: StreamPipeline {
         }
     }
 
-    struct StreamInfo: Sendable {
-        let width: Int?
-        let height: Int?
+    struct StreamInfo: Equatable, Sendable {
+        /// What the session description says, or nil when it doesn't, until the first
+        /// frame; from then on the size of the frames, which a camera can change.
+        var width: Int?
+        var height: Int?
         let codec: String
+
+        /// Takes the size of a frame, and returns whether it is another one.
+        mutating func update(size: CMVideoDimensions) -> Bool {
+            let previous = self
+            width = Int(size.width)
+            height = Int(size.height)
+            return self != previous
+        }
     }
 
     var onPixelBuffer: (@Sendable (CVPixelBuffer, StreamConnectionID) -> Void)? {
@@ -184,22 +195,13 @@ internal final class RTSPStreamPipeline: StreamPipeline {
                 throw NoVideoStreamError()
             }
 
-            let watchdog = StreamWatchdog()
-            let processor = makeProcessor(for: video)
-            let decoder = makeVideoDecoder(watchdog: watchdog, connection: connection)
-            defer { decoder.tearDown() }
-            let audioDecoder = description.audio.map(makeAudioDecoder)
-            defer { audioDecoder?.tearDown() }
-
             setState(.streaming, connection: connection)
             Log.rtsp.info("Stream connected: \(video.codec)")
-            publishStreamInfo(video, connection: connection)
 
-            try await consumeFrames(
-                session: session, watchdog: watchdog,
-                stages: FrameStages(processor: processor, video: decoder, audio: audioDecoder),
-                connection: connection
-            )
+            let watchdog = StreamWatchdog()
+            try await watchdog.endingAStall {
+                try await self.play(session, video: video, audio: description.audio, watchdog, connection)
+            }
 
             await session.stop()
 
@@ -219,49 +221,10 @@ internal final class RTSPStreamPipeline: StreamPipeline {
         }
     }
 
-    private func makeProcessor(for video: VideoStream) -> NALProcessor {
-        NALProcessor(
-            codec: video.codec,
-            sps: video.sps ?? Data(),
-            pps: video.pps ?? Data(),
-            vps: video.vps
-        )
-    }
-
-    private func makeVideoDecoder(watchdog: StreamWatchdog, connection: StreamConnectionID) -> VideoDecoder {
-        let decoder = VideoDecoder()
-        decoder.onDecodedFrame = { [weak self] pixelBuffer in
-            watchdog.markFrameDecoded()
-            self?.emitPixelBuffer(pixelBuffer, connection: connection)
-        }
-        return decoder
-    }
-
-    private func makeAudioDecoder(_ audio: AudioStream) -> AudioDecoder {
-        Log.rtsp.info("Audio stream: \(String(describing: audio.codec)) @\(audio.sampleRate)Hz")
-        let decoder = AudioDecoder(stream: audio)
-        decoder.onPCM = { [weak self] samples, frames in self?.emitAudioPCM(samples, frames: frames) }
-        return decoder
-    }
-
     private func connectWithTimeout(
         session: RTSPClientSession
     ) async throws -> SessionDescription {
         try await Self.withConnectTimeout(nanoseconds: Tuning.connectionTimeoutNs) { try await session.start() }
-    }
-
-    private func publishStreamInfo(_ video: VideoStream, connection: StreamConnectionID) {
-        let codecName: String
-        switch video.codec {
-        case .h264: codecName = "H.264"
-        case .h265: codecName = "H.265"
-        }
-        let info = StreamInfo(
-            width: video.resolution?.width,
-            height: video.resolution?.height,
-            codec: codecName
-        )
-        emitStreamInfo(info, connection: connection)
     }
 
     private func cancelStreamTask() {
@@ -306,65 +269,75 @@ private extension RTSPStreamPipeline {
         let audio: AudioDecoder?
     }
 
-    /// Feeds the session's frames to `stages` until the stream ends, and reports the
-    /// camera's frame rate, measured from the video frames' timestamps, for `connection`.
-    func consumeFrames(
-        session: RTSPClientSession,
-        watchdog: StreamWatchdog,
-        stages: FrameStages,
-        connection: StreamConnectionID
+    /// Decodes the session's frames until the stream ends, or this task is cancelled.
+    func play(
+        _ session: RTSPClientSession, video: VideoStream, audio: AudioStream?,
+        _ watchdog: StreamWatchdog, _ connection: StreamConnectionID
     ) async throws {
-        let stallTask = makeStallTask(session: session, watchdog: watchdog)
-        defer { stallTask.cancel() }
+        let decoder = makeVideoDecoder(watchdog: watchdog, connection: connection)
+        defer { decoder.tearDown() }
+        let audioDecoder = audio.map(makeAudioDecoder)
+        defer { audioDecoder?.tearDown() }
 
+        var info = StreamInfo(
+            width: video.resolution?.width, height: video.resolution?.height,
+            codec: video.codec == .h264 ? "H.264" : "H.265"
+        )
+        emitStreamInfo(info, connection: connection)
+
+        let stages = FrameStages(processor: makeProcessor(for: video), video: decoder, audio: audioDecoder)
         var frameRate = VideoFrameRateEstimator()
-        do {
-            for try await item in session.frames() {
-                if Task.isCancelled { break }
-                if case .video(let frame) = item, let fps = frameRate.record(timestamp: frame.timestamp) {
-                    emitVideoFrameRate(fps, connection: connection)
-                }
-                consumeFrameItem(item, watchdog: watchdog, stages: stages)
+        for try await item in session.frames() {
+            if Task.isCancelled { break }
+            if case .video(let frame) = item, let fps = frameRate.record(timestamp: frame.timestamp) {
+                emitVideoFrameRate(fps, connection: connection)
             }
-        } catch {
-            if let stall = watchdog.stall { throw stall.error }
-            throw error
-        }
-        if let stall = watchdog.stall { throw stall.error }
-    }
-
-    /// Stops the session when the watchdog sees a stall, which ends `frames()` so
-    /// `consumeFrames` throws the stall's error into the normal retry path.
-    func makeStallTask(
-        session: RTSPClientSession, watchdog: StreamWatchdog
-    ) -> Task<Void, Never> {
-        Task {
-            while !Task.isCancelled {
-                do {
-                    try await Task.sleep(nanoseconds: Tuning.streamStallTimeoutNs)
-                } catch {
-                    return
-                }
-                if let stall = watchdog.checkForStall() {
-                    Log.rtsp.warning("Stream watchdog: \(stall.error.localizedDescription)")
-                    await session.stop()
-                    return
-                }
-            }
+            guard let size = consumeFrameItem(item, watchdog: watchdog, stages: stages) else { continue }
+            if info.update(size: size) { emitStreamInfo(info, connection: connection) }
         }
     }
 
-    func consumeFrameItem(_ item: PublicCodecItem, watchdog: StreamWatchdog, stages: FrameStages) {
+    func makeProcessor(for video: VideoStream) -> NALProcessor {
+        NALProcessor(
+            codec: video.codec,
+            sps: video.sps ?? Data(),
+            pps: video.pps ?? Data(),
+            vps: video.vps
+        )
+    }
+
+    func makeVideoDecoder(watchdog: StreamWatchdog, connection: StreamConnectionID) -> VideoDecoder {
+        let decoder = VideoDecoder()
+        decoder.onDecodedFrame = { [weak self] pixelBuffer in
+            watchdog.markFrameDecoded()
+            self?.emitPixelBuffer(pixelBuffer, connection: connection)
+        }
+        return decoder
+    }
+
+    func makeAudioDecoder(_ audio: AudioStream) -> AudioDecoder {
+        Log.rtsp.info("Audio stream: \(String(describing: audio.codec)) @\(audio.sampleRate)Hz")
+        let decoder = AudioDecoder(stream: audio)
+        decoder.onPCM = { [weak self] samples, frames in self?.emitAudioPCM(samples, frames: frames) }
+        return decoder
+    }
+
+    /// Returns the size of the picture, for a video frame that is decoded.
+    func consumeFrameItem(
+        _ item: PublicCodecItem, watchdog: StreamWatchdog, stages: FrameStages
+    ) -> CMVideoDimensions? {
         switch item {
         case .video(let frame):
             watchdog.markFrameReceived(isKeyframe: frame.isKeyframe)
-            guard let processed = stages.processor.process(frame) else { return }
+            guard let processed = stages.processor.process(frame) else { return nil }
             stages.video.updateFormatDescription(processed.formatDescription, isKeyframe: processed.isKeyframe)
             stages.video.decode(processed, displayTime: frame.timestamp)
+            return CMVideoFormatDescriptionGetDimensions(processed.formatDescription)
         case .audio(let frame):
             stages.audio?.decode(frame)
+            return nil
         default:
-            return
+            return nil
         }
     }
 }
@@ -393,89 +366,6 @@ extension RTSPStreamPipeline {
             defer { group.cancelAll() }
             guard let value = try await group.next() else { throw TimeoutError() }
             return value
-        }
-    }
-}
-
-// MARK: - Stall Watchdog
-
-/// Tracks a stream's progress for the stall check: when the last video frame arrived,
-/// and since when a keyframe has been waiting for the decoder to produce a picture.
-/// Frames are marked on the frame loop and decodes on VideoToolbox's output thread,
-/// hence the lock. Times are uptime nanoseconds, passed in by tests.
-internal final class StreamWatchdog: Sendable {
-    enum Stall: Equatable, Sendable {
-        /// No video frame arrived within `Tuning.streamStallTimeoutNs`.
-        case noData
-        /// A keyframe arrived, but no frame decoded within
-        /// `Tuning.videoDecodeStallTimeoutNs` of it: the decoder session or the format
-        /// description failed. Packets alone would keep the status at "streaming"
-        /// with the picture frozen. Waiting for a keyframe (at stream start, or after
-        /// packet loss) never counts: with long keyframe intervals that is normal.
-        case noDecodedVideo
-
-        var error: any Error {
-            switch self {
-            case .noData: return RTSPStreamPipeline.StreamStallError()
-            case .noDecodedVideo: return RTSPStreamPipeline.VideoDecodeStallError()
-            }
-        }
-    }
-
-    private struct State: Sendable {
-        var lastFrame: UInt64
-        /// When the oldest keyframe still waiting for a decoded picture arrived; nil
-        /// once the decoder produced a frame after it.
-        var undecodedKeyframeSince: UInt64?
-        var stall: Stall?
-    }
-
-    private let state: OSAllocatedUnfairLock<State>
-
-    /// The data clock starts now: a stream that never sends a frame counts from here.
-    init(now: UInt64 = DispatchTime.now().uptimeNanoseconds) {
-        state = OSAllocatedUnfairLock(initialState: State(lastFrame: now))
-    }
-
-    /// The stall the last `checkForStall` found, if any. Once found it stays.
-    var stall: Stall? {
-        state.withLock { $0.stall }
-    }
-
-    /// A video frame arrived. A keyframe starts the decode clock unless an earlier
-    /// keyframe is already waiting for a decoded picture.
-    func markFrameReceived(isKeyframe: Bool = false, now: UInt64 = DispatchTime.now().uptimeNanoseconds) {
-        state.withLock { state in
-            state.lastFrame = max(state.lastFrame, now)
-            if isKeyframe, state.undecodedKeyframeSince == nil {
-                state.undecodedKeyframeSince = now
-            }
-        }
-    }
-
-    /// The decoder produced a picture, so it is working: stop the decode clock.
-    func markFrameDecoded() {
-        state.withLock { $0.undecodedKeyframeSince = nil }
-    }
-
-    /// Record and return a stall, or nil while the stream is progressing. A missing
-    /// frame flow is reported first: without frames there is nothing to decode.
-    func checkForStall(
-        now: UInt64 = DispatchTime.now().uptimeNanoseconds,
-        dataTimeout: UInt64 = Tuning.streamStallTimeoutNs,
-        decodeTimeout: UInt64 = Tuning.videoDecodeStallTimeoutNs
-    ) -> Stall? {
-        state.withLock { state in
-            guard state.stall == nil else { return state.stall }
-            // A mark can land between reading `now` and taking the lock, so a
-            // timestamp may be later than `now`; count that as no time passed.
-            func elapsed(since time: UInt64) -> UInt64 { now > time ? now - time : 0 }
-            if elapsed(since: state.lastFrame) >= dataTimeout {
-                state.stall = .noData
-            } else if let keyframeAt = state.undecodedKeyframeSince, elapsed(since: keyframeAt) >= decodeTimeout {
-                state.stall = .noDecodedVideo
-            }
-            return state.stall
         }
     }
 }

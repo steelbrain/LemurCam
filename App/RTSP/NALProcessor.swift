@@ -38,6 +38,9 @@ internal final class NALProcessor {
     private var vps: Data?
     private var formatDescription: CMVideoFormatDescription?
     private var receivedKeyframe = false
+    /// Decoding resumed at a frame that is no keyframe (`H264RecoveryPoint`), and only
+    /// B-frames came since: they are shown before it, and refer to frames before it.
+    private var skipsLeadingBFrames = false
     /// Whether the stream can send frames out of display order: an H.265 one says so
     /// in its SPS, an H.264 one is known by its first B-frame.
     private var mayReorder = false
@@ -96,16 +99,9 @@ internal final class NALProcessor {
             Log.rtsp.info("Lost \(frame.loss) packet(s), waiting for the next keyframe")
         }
 
-        // Decode only from a keyframe: at stream start and after packet loss
-        if !receivedKeyframe {
-            guard frame.isKeyframe else { return nil }
-            receivedKeyframe = true
-            Log.rtsp.info("Received keyframe")
-        }
-
         // Filter NALs — keep only VCL units (skip SEI, AUD, parameter sets)
         let filteredNALUs = frame.nalus.filter { shouldKeepNAL($0) }
-        guard !filteredNALUs.isEmpty else { return nil }
+        guard !filteredNALUs.isEmpty, canDecode(frame, slices: filteredNALUs) else { return nil }
 
         // Build CMBlockBuffer from filtered NALUs
         guard let blockBuffer = buildBlockBuffer(nalus: filteredNALUs) else { return nil }
@@ -117,6 +113,22 @@ internal final class NALProcessor {
             isKeyframe: frame.isKeyframe,
             mayReorder: mayReorder
         )
+    }
+
+    /// Whether the frames `frame` needs were decoded. Decoding starts, at stream start
+    /// and after packet loss, at a keyframe or an H.264 recovery point.
+    private func canDecode(_ frame: VideoFrameInput, slices: [Data]) -> Bool {
+        if !receivedKeyframe {
+            let isRecoveryPoint = codec == .h264 && frame.nalus.contains(where: H264RecoveryPoint.marks)
+            guard frame.isKeyframe || isRecoveryPoint else { return false }
+            receivedKeyframe = true
+            skipsLeadingBFrames = !frame.isKeyframe
+            Log.rtsp.info(frame.isKeyframe ? "Received keyframe" : "Received recovery point")
+            return true
+        }
+        guard skipsLeadingBFrames else { return true }
+        skipsLeadingBFrames = slices.contains(where: FrameReordering.isH264BSlice)
+        return !skipsLeadingBFrames
     }
 
     // MARK: - Parameter Sets

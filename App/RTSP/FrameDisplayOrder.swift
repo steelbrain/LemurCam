@@ -18,8 +18,13 @@ internal struct FrameDisplayOrder<Frame> {
     /// The display times of the last `maxDepth` frames, in the order they were sent.
     private var recentTimes: [Double] = []
     private var lastReleasedTime = -Double.infinity
-    /// How many frames the stream sends ahead of an earlier one, as seen so far.
+    /// How many frames the stream sends ahead of an earlier one, as seen over the last
+    /// `Tuning.frameReorderMemoryFrames`. Not over the whole stream: a camera that sets
+    /// its clock back by less than a second sends frames earlier than up to `maxDepth`
+    /// others once, and holding that many from then on kept the picture late.
     private(set) var depth = 0
+    /// For each depth, how many frames ago the stream last needed it.
+    private var framesSinceDepth = [Int](repeating: Tuning.frameReorderMemoryFrames, count: Self.maxDepth + 1)
 
     /// Take the next decoded frame, shown at `time` (seconds). Returns the frames to
     /// send on now, in display order. A frame earlier than one already sent on is
@@ -32,7 +37,7 @@ internal struct FrameDisplayOrder<Frame> {
             return earlier + add(frame, at: time, mayReorder: mayReorder)
         }
         if mayReorder {
-            depth = max(depth, recentTimes.filter { $0 > time }.count)
+            noteDepth(recentTimes.filter { $0 > time }.count)
         }
         recentTimes.append(time)
         if recentTimes.count > Self.maxDepth { recentTimes.removeFirst() }
@@ -48,6 +53,12 @@ internal struct FrameDisplayOrder<Frame> {
         held.removeFirst(released.count)
         lastReleasedTime = released.last?.time ?? lastReleasedTime
         return released.map(\.frame)
+    }
+
+    private mutating func noteDepth(_ needed: Int) {
+        for index in framesSinceDepth.indices { framesSinceDepth[index] += 1 }
+        framesSinceDepth[needed] = 0
+        depth = framesSinceDepth.lastIndex { $0 < Tuning.frameReorderMemoryFrames } ?? 0
     }
 
     /// Whether the camera set its clock: a frame far from the last one, or earlier than
@@ -68,7 +79,7 @@ internal enum FrameReordering {
     static func isH264BSlice(_ nal: Data) -> Bool {
         guard let header = nal.first, header & 0x1F == 1 else { return false }
         // slice_header(): first_mb_in_slice, slice_type (5...9 repeat 0...4).
-        var bits = ParameterSetBits(nal.dropFirst().prefix(12))
+        var bits = NALBits(nal.dropFirst().prefix(12))
         guard bits.expGolomb() != nil, let sliceType = bits.expGolomb() else { return false }
         return sliceType % 5 == 1
     }
@@ -78,7 +89,7 @@ internal enum FrameReordering {
     /// read. Its slice types don't tell: cameras also use B slices that refer only to
     /// earlier frames.
     static func maxH265ReorderedFrames(sps: Data) -> Int? {
-        var bits = ParameterSetBits(sps.dropFirst(2))
+        var bits = NALBits(sps.dropFirst(2))
         guard bits.skip(4), let maxSubLayer = bits.read(3), maxSubLayer < 7, bits.skip(1),
               skipProfileTierLevel(&bits, maxSubLayer: maxSubLayer),
               bits.expGolomb() != nil, // sps_seq_parameter_set_id
@@ -103,7 +114,7 @@ internal enum FrameReordering {
     }
 
     /// profile_tier_level(1, maxSubLayer).
-    private static func skipProfileTierLevel(_ bits: inout ParameterSetBits, maxSubLayer: Int) -> Bool {
+    private static func skipProfileTierLevel(_ bits: inout NALBits, maxSubLayer: Int) -> Bool {
         let profileBits = 88, levelBits = 8
         guard bits.skip(profileBits + levelBits) else { return false }
         guard maxSubLayer > 0 else { return true }
@@ -113,57 +124,5 @@ internal enum FrameReordering {
             subLayerBits += hasProfile * profileBits + hasLevel * levelBits
         }
         return bits.skip((8 - maxSubLayer) * 2 + subLayerBits)
-    }
-}
-
-/// Reads the bits of an H.264 or H.265 NAL unit's payload, leaving out the
-/// emulation-prevention bytes (the 3 in 0, 0, 3). Every read past the end is nil.
-private struct ParameterSetBits {
-    private let bytes: [UInt8]
-    private var position = 0
-
-    init(_ payload: Data) {
-        var kept: [UInt8] = []
-        kept.reserveCapacity(payload.count)
-        var zeros = 0
-        for byte in payload {
-            if zeros >= 2, byte == 3 {
-                zeros = 0
-                continue
-            }
-            zeros = byte == 0 ? zeros + 1 : 0
-            kept.append(byte)
-        }
-        bytes = kept
-    }
-
-    private var remaining: Int { bytes.count * 8 - position }
-
-    mutating func skip(_ count: Int) -> Bool {
-        guard count <= remaining else { return false }
-        position += count
-        return true
-    }
-
-    mutating func read(_ count: Int) -> Int? {
-        guard count <= remaining else { return nil }
-        var value = 0
-        for _ in 0..<count {
-            value = value << 1 | Int(bytes[position / 8] >> (7 - position % 8) & 1)
-            position += 1
-        }
-        return value
-    }
-
-    /// An unsigned Exp-Golomb value, `ue(v)`.
-    mutating func expGolomb() -> Int? {
-        var zeros = 0
-        while true {
-            guard let bit = read(1) else { return nil }
-            if bit == 1 { break }
-            zeros += 1
-            guard zeros <= 32 else { return nil }
-        }
-        return read(zeros).map { (1 << zeros) - 1 + $0 }
     }
 }

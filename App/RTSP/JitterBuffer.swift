@@ -20,6 +20,7 @@ internal final class JitterBuffer: Sendable {
         var isPrimed = false
         var sizing: JitterBufferSizing
         var depthTracker: JitterDepthTracker
+        var refill = JitterRefill()
         /// When the drain timer last fired, or was armed if it hasn't since.
         var lastTick = DispatchTime.now()
     }
@@ -141,6 +142,7 @@ internal final class JitterBuffer: Sendable {
                 state.buffer.removeFirst(state.buffer.count - sizing.primingThreshold)
             }
             state.isPrimed = false
+            state.refill = JitterRefill()
             primeIfReady(&state)
         }
     }
@@ -169,6 +171,7 @@ internal final class JitterBuffer: Sendable {
             $0.buffer.removeAll()
             $0.lastFrame = nil
             $0.isPrimed = false
+            $0.refill = JitterRefill()
             $0.depthTracker.reset()
         }
     }
@@ -210,7 +213,8 @@ internal final class JitterBuffer: Sendable {
             // cancelled the timer: frames now go on through `passOn`.
             guard !$0.sizing.passesThrough else { return nil }
             $0.lastTick = .now()
-            let next = $0.buffer.first
+            let waits = $0.refill.repeatsLastFrame(held: $0.buffer.count, target: $0.sizing.primingThreshold)
+            let next = waits ? nil : $0.buffer.first
             if next != nil {
                 $0.buffer.removeFirst()
             }
@@ -245,6 +249,32 @@ internal final class JitterBuffer: Sendable {
         if let frame {
             frame.withValue(onDrain)
         }
+    }
+}
+
+/// Fills the jitter buffer up again after it ran empty. Frames lost on the way (a lost
+/// packet costs all of them up to the next keyframe), unlike late ones, don't arrive
+/// after all, so the buffer stayed empty from then on and every late frame showed. It
+/// can only fill while it sends fewer frames than it gets, so some drain ticks send the
+/// last frame again; not a run of them, which would freeze the picture once more.
+internal struct JitterRefill: Sendable {
+    /// Ticks since the last one that added a frame; nil while the buffer isn't filling.
+    private var ticks: Int?
+
+    /// Whether a drain tick that finds `held` frames leaves them and sends the last one
+    /// again, on the way to `target` frames held after a tick, as after the first fill.
+    mutating func repeatsLastFrame(held: Int, target: Int) -> Bool {
+        guard held > 0 else {
+            ticks = 0
+            return true
+        }
+        guard let sinceRepeat = ticks, held <= target else {
+            ticks = nil
+            return false
+        }
+        let repeats = sinceRepeat + 1 >= Tuning.jitterBufferRefillTicks
+        ticks = repeats ? 0 : sinceRepeat + 1
+        return repeats
     }
 }
 

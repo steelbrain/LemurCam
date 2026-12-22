@@ -139,4 +139,48 @@ internal final class StreamWatchdogTests: XCTestCase {
         XCTAssertTrue(StreamWatchdog.Stall.noData.error is RTSPStreamPipeline.StreamStallError)
         XCTAssertTrue(StreamWatchdog.Stall.noDecodedVideo.error is RTSPStreamPipeline.VideoDecodeStallError)
     }
+
+    // MARK: - When to look again
+
+    /// Looking only every 10 s found a stall up to 10 s late.
+    func testTheNextCheckIsWhenAStallCouldFirstBeFound() {
+        let watchdog = StreamWatchdog(now: start)
+        func wait(at now: UInt64) -> UInt64 {
+            watchdog.timeUntilNextCheck(now: now, dataTimeout: dataTimeout, decodeTimeout: decodeTimeout)
+        }
+        XCTAssertEqual(wait(at: start), dataTimeout)
+        watchdog.markFrameReceived(isKeyframe: true, now: start + 4 * second)
+        XCTAssertEqual(wait(at: start + 10 * second), 4 * second)
+        watchdog.markFrameReceived(now: start + 20 * second)
+        XCTAssertEqual(wait(at: start + 20 * second), 4 * second, "the keyframe's deadline comes first")
+        watchdog.markFrameDecoded()
+        XCTAssertEqual(wait(at: start + 20 * second), dataTimeout)
+        XCTAssertEqual(wait(at: start + 40 * second), 0)
+    }
+
+    func testAStallEndsTheStreamAtOnce() async {
+        let watchdog = StreamWatchdog()
+        let cancelled = expectation(description: "the frame loop is cancelled")
+        do {
+            try await watchdog.endingAStall(dataTimeout: second / 10, decodeTimeout: second / 10) {
+                try? await Task.sleep(nanoseconds: 60 * 1_000_000_000)
+                if Task.isCancelled { cancelled.fulfill() }
+            }
+            XCTFail("expected the stall")
+        } catch {
+            XCTAssertTrue(error is RTSPStreamPipeline.StreamStallError, "\(error)")
+        }
+        await fulfillment(of: [cancelled], timeout: 1)
+        XCTAssertEqual(watchdog.stall, .noData)
+    }
+
+    func testAStreamThatEndsOrFailsIsReportedAsItDid() async throws {
+        try await StreamWatchdog().endingAStall {}
+        do {
+            try await StreamWatchdog().endingAStall { throw CocoaError(.fileNoSuchFile) }
+            XCTFail("expected the stream's own error")
+        } catch {
+            XCTAssertEqual((error as? CocoaError)?.code, .fileNoSuchFile)
+        }
+    }
 }
