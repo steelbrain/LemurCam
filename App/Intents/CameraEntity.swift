@@ -25,10 +25,7 @@ internal struct CameraEntityQuery: EntityQuery, EnumerableEntityQuery {
     }
 
     func allEntities() async -> [CameraEntity] {
-        await MainActor.run {
-            guard let sourceManager = IntentContext.sourceManager else { return [] }
-            return Self.entities(in: sourceManager)
-        }
+        await Self.entities(in: IntentContext.sourceManager())
     }
 
     @MainActor

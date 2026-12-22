@@ -5,8 +5,8 @@ import SwiftUI
 internal final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The running app delegate. `@NSApplicationDelegateAdaptor` makes SwiftUI's own
     /// object `NSApp.delegate` and forwards to this instance, so `NSApp.delegate as?
-    /// AppDelegate` is always nil. Code outside the SwiftUI scene (App Intents,
-    /// `NSApp.relaunch()`) reaches the delegate through this instead.
+    /// AppDelegate` is always nil. Code outside the SwiftUI scene (`NSApp.relaunch()`)
+    /// reaches the delegate through this instead; App Intents use `IntentContext`.
     private(set) static weak var shared: AppDelegate?
 
     private var statusItem: NSStatusItem?
@@ -99,6 +99,7 @@ internal final class AppDelegate: NSObject, NSApplicationDelegate {
             openSetupWindow(at: step)
         }
         hasFinishedLaunching = true
+        IntentContext.launchFinished(with: sourceManager)
         // A status change during launch was held back until now; evaluate it.
         presentLaunchNudgeIfNeeded()
     }

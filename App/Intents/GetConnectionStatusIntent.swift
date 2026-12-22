@@ -10,12 +10,7 @@ internal struct GetConnectionStatusIntent: AppIntent {
     var camera: CameraEntity
 
     func perform() async -> some IntentResult & ReturnsValue<String> {
-        let cameraID = camera.id
-        let status = await MainActor.run {
-            guard let sourceManager = IntentContext.sourceManager else { return "Unknown" }
-            return Self.statusText(for: cameraID, in: sourceManager)
-        }
-        return .result(value: status)
+        .result(value: await Self.statusText(for: camera.id, in: IntentContext.sourceManager()))
     }
 
     @MainActor

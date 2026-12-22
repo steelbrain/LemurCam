@@ -1,9 +1,10 @@
 @testable import LemurCam
 import XCTest
 
-/// App Intents reach the app through `AppDelegate.shared`, not `NSApp.delegate`
-/// (which `@NSApplicationDelegateAdaptor` makes SwiftUI's own object). Pins that the
-/// delegate registers itself and that the intents read the right source state.
+/// App Intents reach the app through `IntentContext`, not `NSApp.delegate` (which
+/// `@NSApplicationDelegateAdaptor` makes SwiftUI's own object). Pins that the delegate
+/// registers itself, that intents wait for the launch, and that they read the right
+/// source state.
 @MainActor
 internal final class IntentContextTests: XCTestCase {
     private var directory: URL?
@@ -18,10 +19,28 @@ internal final class IntentContextTests: XCTestCase {
         try await super.tearDown()
     }
 
-    func testAppDelegateRegistersItselfForIntents() {
+    func testAppDelegateRegistersItself() {
         // The test host launched through the SwiftUI adaptor, exactly like the app.
         XCTAssertNotNil(AppDelegate.shared)
-        XCTAssertNotNil(IntentContext.sourceManager)
+    }
+
+    /// Shortcuts opens the app to run an action, which runs before the launch finished
+    /// and the saved cameras are loaded.
+    func testAnActionThatRunsDuringTheLaunchWaitsForItToFinish() async {
+        let launch = LaunchGate<String>()
+        var received: [String] = []
+        let early = (0..<3).map { _ in
+            Task { received.append(await launch.value()) }
+        }
+        for _ in 0..<10 { await Task.yield() }
+        XCTAssertEqual(received, [], "nothing to answer with yet")
+
+        launch.open(with: "cameras")
+        for action in early { await action.value }
+        let late = await launch.value()
+
+        XCTAssertEqual(received, ["cameras", "cameras", "cameras"])
+        XCTAssertEqual(late, "cameras")
     }
 
     func testEntitiesListEverySource() throws {

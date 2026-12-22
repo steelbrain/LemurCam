@@ -10,10 +10,7 @@ internal struct SwitchCameraIntent: AppIntent {
     var camera: CameraEntity
 
     func perform() async -> some IntentResult {
-        let cameraID = camera.id
-        await MainActor.run {
-            IntentContext.sourceManager?.setActiveSource(id: cameraID)
-        }
+        await IntentContext.sourceManager().setActiveSource(id: camera.id)
         return .result()
     }
 }

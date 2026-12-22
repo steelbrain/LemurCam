@@ -7,11 +7,7 @@ internal struct GetCurrentCameraIntent: AppIntent {
     static let openAppWhenRun = false
 
     func perform() async -> some IntentResult & ReturnsValue<String> {
-        let name = await MainActor.run {
-            guard let sourceManager = IntentContext.sourceManager else { return "None" }
-            return Self.currentCameraName(in: sourceManager)
-        }
-        return .result(value: name)
+        .result(value: await Self.currentCameraName(in: IntentContext.sourceManager()))
     }
 
     @MainActor
