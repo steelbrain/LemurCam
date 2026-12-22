@@ -83,7 +83,7 @@ case "$VIDEO_CODEC" in
     ONVIF_ENCODING="H264"
     ;;
   h265)
-    VCODEC_ARGS=(-c:v libx265 -tag:v hvc1 -preset ultrafast)
+    VCODEC_ARGS=(-c:v libx265 -pix_fmt yuv420p -tag:v hvc1 -preset ultrafast)
     ONVIF_ENCODING="H265"
     ;;
   *)

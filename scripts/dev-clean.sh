@@ -76,7 +76,8 @@ By default --execute will:
   - remove app-group / container / defaults user state, including the saved
     camera list (~/Library/Application Support/${APP_NAME}/sources.json)
   - delete Keychain credentials (${KEYCHAIN_SERVICE})
-  - delete DerivedData and repo build/ outputs
+  - delete DerivedData and repo build/ outputs. A build/ that holds Xcode
+    archives is kept unless you pass --include-archives.
 
 Without --yes, each of these steps asks before it runs; any answer other than
 "y" stops the script there. Use the --keep-* options to skip a step instead.
@@ -600,7 +601,14 @@ clean_derived_data() {
 
   log "Deleting build outputs"
   local dirs=()
-  [[ -e "$REPO_ROOT/build" ]] && dirs+=("$REPO_ROOT/build")
+  # delete_apps keeps app copies inside archives; deleting build/ around them
+  # would take those archives (and their dSYMs) anyway.
+  if [[ "$INCLUDE_ARCHIVES" -ne 1 && -d "$REPO_ROOT/build" ]] &&
+    [[ -n "$(find "$REPO_ROOT/build" -type d -name '*.xcarchive' -prune -print 2>/dev/null)" ]]; then
+    echo "Keeping $REPO_ROOT/build: it holds Xcode archives (pass --include-archives to delete it)."
+  elif [[ -e "$REPO_ROOT/build" ]]; then
+    dirs+=("$REPO_ROOT/build")
+  fi
 
   local derived_root="${HOME}/Library/Developer/Xcode/DerivedData"
   if [[ -d "$derived_root" ]]; then
@@ -610,7 +618,7 @@ clean_derived_data() {
   fi
 
   if [[ "${#dirs[@]}" -eq 0 ]]; then
-    echo "No repo build/ or ${APP_NAME} DerivedData folders found."
+    echo "No repo build/ or ${APP_NAME} DerivedData folders to delete."
     return 0
   fi
 
@@ -649,10 +657,12 @@ main() {
   stop_processes
   uninstall_extension
   enable_developer_mode
+  # Before delete_apps: tccutil can only reset a bundle ID that an app still on
+  # disk has.
+  reset_tcc
   delete_apps
   purge_staged_extensions
   remove_audio_driver
-  reset_tcc
   reset_user_state
   reset_keychain
   clean_derived_data
