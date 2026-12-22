@@ -3,6 +3,20 @@ import XCTest
 
 internal final class ONVIFDiscoveryTests: XCTestCase {
 
+    // MARK: - Interfaces
+
+    /// A probe went out on the default interface only, so cameras on another network the
+    /// Mac is on were never found.
+    func testTheProbeGoesOutOnEveryNetworkOfDevices() {
+        let ethernet = UInt32(IFF_UP | IFF_RUNNING | IFF_BROADCAST | IFF_MULTICAST)
+        XCTAssertTrue(ONVIFDiscovery.takesProbe(flags: ethernet))
+        XCTAssertFalse(ONVIFDiscovery.takesProbe(flags: ethernet & ~UInt32(IFF_RUNNING)), "no cable")
+        XCTAssertFalse(ONVIFDiscovery.takesProbe(flags: ethernet & ~UInt32(IFF_MULTICAST)))
+        XCTAssertFalse(ONVIFDiscovery.takesProbe(flags: UInt32(IFF_UP | IFF_RUNNING | IFF_LOOPBACK | IFF_MULTICAST)))
+        let tunnel = UInt32(IFF_UP | IFF_RUNNING | IFF_POINTOPOINT | IFF_MULTICAST)
+        XCTAssertFalse(ONVIFDiscovery.takesProbe(flags: tunnel), "a VPN")
+    }
+
     // MARK: - parseProbeMatch
 
     private static let probeID = "uuid:6F1A2B3C-0000-4000-8000-00000000ABCD"

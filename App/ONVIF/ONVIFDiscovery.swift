@@ -67,16 +67,26 @@ internal final class ONVIFDiscovery: Sendable {
         return true
     }
 
+    /// Sends the probe on the default interface and then on each one a camera can be on.
+    /// The default one gets it twice, which a device answers once (it is one message),
+    /// and which makes up for a lost packet. False when none could be sent.
     private static func sendProbe(_ sock: Int32, messageID: String) -> Bool {
+        let probe = Array(buildProbeMessage(messageID: messageID).utf8)
+        var isSent = sendMulticast(probe, from: sock)
+        for address in probeAddresses() where sendMulticast(on: address, from: sock) {
+            isSent = sendMulticast(probe, from: sock) || isSent
+        }
+        return isSent
+    }
+
+    private static func sendMulticast(_ packet: [UInt8], from sock: Int32) -> Bool {
         var destAddr = sockaddr_in()
         destAddr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         destAddr.sin_family = sa_family_t(AF_INET)
         destAddr.sin_port = multicastPort.bigEndian
         inet_pton(AF_INET, multicastAddress, &destAddr.sin_addr)
 
-        let probe = Array(buildProbeMessage(messageID: messageID).utf8)
-
-        let sent = probe.withUnsafeBufferPointer { buf in
+        let sent = packet.withUnsafeBufferPointer { buf in
             withUnsafePointer(to: &destAddr) { addrPtr in
                 addrPtr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
                     sendto(sock, buf.baseAddress, buf.count, 0,

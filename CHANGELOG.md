@@ -21,11 +21,13 @@
 - A host name typed with full-width dots is recognized as outside your local network, so LemurCam asks before sending a login to it over plain HTTP.
 - A user name and password in an ONVIF URL are moved to the login fields, as they are for an RTSP URL. They were dropped.
 - You can save a camera's name or login after Fetch Profiles fails, such as when the camera is off.
+- Discover Cameras finds cameras on every network your Mac is on, such as cameras on an Ethernet network of their own while your Mac uses Wi-Fi. It searched one network only. A camera there that changed its address is found again too.
 - In Discover Cameras, going back and picking another camera no longer keeps the first one's name.
 
 ### Other
 
 - Picking None as the camera is remembered. The first camera was active again the next time LemurCam opened.
+- Shortcuts actions work when they have to open LemurCam first. They could find no cameras, and Switch Camera could do nothing.
 - Quit LemurCam and Restart LemurCam work while a window is asking something, such as when you add a camera.
 - Logging out, restarting or shutting down your Mac is no longer held up by the question whether to quit while the camera is in use.
 - LemurCam opens from Applications while a copy outside it is still showing its message to move it there.
