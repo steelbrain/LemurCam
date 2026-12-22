@@ -133,6 +133,34 @@ internal final class EmbeddedCredentialTests: XCTestCase {
         XCTAssertFalse(json.contains("cam-pw"))
     }
 
+    /// Up to v1.5 the Host field of the edit form took a login before the address. It was
+    /// saved in the file and shown in the camera list.
+    func testLoadMovesALoginOutOfAnONVIFHost() throws {
+        for (host, login) in [
+            ("admin:s3cret@192.0.2.9", SourceCredentials(username: "admin", password: "s3cret")),
+            ("admin:p%40ss%2F1@cam.local", SourceCredentials(username: "admin", password: "p@ss/1")),
+            ("admin:p@ss#1@192.0.2.9", SourceCredentials(username: "admin", password: "p@ss#1"))
+        ] {
+            let source = CameraSource(name: "Old ONVIF", sourceType: .onvif(ONVIFSourceInfo(
+                host: host, port: 8080, selectedProfileToken: "main", streamURI: "rtsp://192.0.2.9/main"
+            )))
+            try seed([source])
+            let (manager, credentialStore) = try makeManager()
+
+            manager.load()
+
+            guard case .onvif(let info)? = manager.sources.first?.sourceType else {
+                XCTFail("expected ONVIF")
+                return
+            }
+            XCTAssertEqual(info.host, host.contains("cam.local") ? "cam.local" : "192.0.2.9")
+            XCTAssertEqual(info.port, 8080)
+            XCTAssertEqual(info.streamURI, "rtsp://192.0.2.9/main")
+            XCTAssertEqual(credentialStore.stored[source.id], login)
+            XCTAssertFalse(try savedJSON().contains("admin"))
+        }
+    }
+
     /// Credentials the user saved in the Keychain win over ones left in an old URL.
     func testLoadKeepsExistingKeychainCredentials() throws {
         let source = CameraSource(name: "Cam", sourceType: .rtsp(RTSPSourceInfo(url: "rtsp://old:pw@192.0.2.8/s")))

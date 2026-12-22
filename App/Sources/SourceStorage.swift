@@ -22,6 +22,24 @@ internal final class SourceStorage {
         }
     }
 
+    /// Saved cameras that couldn't be loaded, in a file a copy of was kept.
+    struct Damage: Equatable {
+        /// How many cameras couldn't be loaded; nil when the whole file is unreadable.
+        let skipped: Int?
+        /// The name of the copy, in the folder of the cameras file.
+        let copyName: String
+
+        /// Without it, cameras were just gone from the list.
+        var message: String {
+            let what = switch skipped {
+            case nil: "Your saved cameras file is damaged, so none of your cameras could be loaded."
+            case 1: "One of your saved cameras is damaged and couldn’t be loaded."
+            case let count?: "\(count) of your saved cameras are damaged and couldn’t be loaded."
+            }
+            return what + " LemurCam kept a copy of the file as \(copyName) in Library/Application Support/LemurCam."
+        }
+    }
+
     /// Shown where the user manages cameras while `lastSaveFailed` is set.
     static let saveFailureMessage = "LemurCam couldn’t save your cameras, so your latest changes will be "
         + "lost when you quit. It tries again the next time you change a camera."
@@ -42,6 +60,9 @@ internal final class SourceStorage {
     /// can't be written to). Unlike `saveRefusal` it refuses nothing: the file still
     /// holds what was saved before, every save tries again, and one that works clears it.
     private(set) var lastSaveFailed = false
+
+    /// What the last `load()` found damaged and kept a copy of.
+    private(set) var damage: Damage?
 
     init(
         fileURL: URL? = nil,
@@ -86,7 +107,7 @@ internal final class SourceStorage {
             entries = try decoder.decode([LossyEntry].self, from: data)
         } catch {
             Log.app.error("Saved cameras could not be decoded (\(Self.describe(error)))")
-            preserveDamagedFile(move: true)
+            preserveDamagedFile(skipped: nil)
             return []
         }
 
@@ -100,7 +121,7 @@ internal final class SourceStorage {
             }
         }
         if sources.count < entries.count {
-            preserveDamagedFile(move: false)
+            preserveDamagedFile(skipped: entries.count - sources.count)
         }
         return sources
     }
@@ -146,8 +167,14 @@ internal final class SourceStorage {
     // MARK: - Damaged files
 
     /// Keeps the damaged file as `sources.json.corrupt-<UTC timestamp>`: moved when
-    /// nothing could be loaded from it, copied when only some entries were skipped.
-    private func preserveDamagedFile(move: Bool) {
+    /// nothing could be loaded from it (`skipped` is nil), copied when only some entries
+    /// were skipped. The file then stays as it is until the next save, so each launch
+    /// finds it again: a copy made earlier is not made once more.
+    private func preserveDamagedFile(skipped: Int?) {
+        if skipped != nil, let existing = existingCopy() {
+            damage = Damage(skipped: skipped, copyName: existing)
+            return
+        }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = .gmt
@@ -161,12 +188,13 @@ internal final class SourceStorage {
         for candidate in candidates {
             let destination = fileURL.deletingLastPathComponent().appendingPathComponent(candidate)
             do {
-                if move {
+                if skipped == nil {
                     try FileManager.default.moveItem(at: fileURL, to: destination)
                 } else {
                     try FileManager.default.copyItem(at: fileURL, to: destination)
                 }
                 Log.app.error("Kept the damaged sources file as \(candidate)")
+                damage = Damage(skipped: skipped, copyName: candidate)
                 return
             } catch {
                 continue
@@ -174,6 +202,17 @@ internal final class SourceStorage {
         }
         Log.app.error("Could not keep a copy of the damaged sources file")
         saveRefusal = .damagedAndNotCopied
+    }
+
+    /// The name of a copy kept earlier of the file as it is now.
+    private func existingCopy() -> String? {
+        let folder = fileURL.deletingLastPathComponent()
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return names.first { name in
+            name.hasPrefix("\(fileURL.lastPathComponent).corrupt-") && FileManager.default.contentsEqual(
+                atPath: fileURL.path, andPath: folder.appendingPathComponent(name).path
+            )
+        }
     }
 
     /// One array element, decoded without failing the whole array.

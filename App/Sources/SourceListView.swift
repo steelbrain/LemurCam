@@ -245,8 +245,9 @@ private extension SourceListView {
     }
 }
 
-/// Shown above the camera list while cameras aren't being saved: for the whole
-/// session when saved cameras couldn't be read, or until a save works after one failed.
+/// Shown above the camera list while cameras aren't being saved (for the whole
+/// session when saved cameras couldn't be read, or until a save works after one failed),
+/// and for the session when some couldn't be loaded.
 private struct SaveRefusalBanner: View {
     let message: String
 

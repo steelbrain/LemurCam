@@ -59,6 +59,38 @@ internal final class SourceStorageRecoveryTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: url.path))
     }
 
+    /// The file stays as it is until the next save, and each launch kept one more copy.
+    func testTheSameDamageIsCopiedOnce() throws {
+        let url = try write("[\(goodEntry), \(badEntry)]")
+        let first = SourceStorage(fileURL: url)
+        _ = first.load()
+        let second = SourceStorage(fileURL: url)
+        _ = second.load()
+
+        let copies = try preservedCopies().map(\.lastPathComponent)
+        XCTAssertEqual(copies.count, 1)
+        XCTAssertEqual(first.damage, .init(skipped: 1, copyName: try XCTUnwrap(copies.first)))
+        XCTAssertEqual(second.damage, first.damage)
+        XCTAssertNil(second.saveRefusal, "a copy is kept, so saving is safe")
+
+        _ = try write("[\(badEntry), \(goodEntry), \(badEntry)]")
+        let third = SourceStorage(fileURL: url)
+        _ = third.load()
+        XCTAssertEqual(try preservedCopies().count, 2, "other contents get their own copy")
+        XCTAssertEqual(third.damage?.skipped, 2)
+    }
+
+    func testWhatIsDamagedIsSaid() throws {
+        let storage = SourceStorage(fileURL: try write("{ this is not valid json"))
+        _ = storage.load()
+        let damage = try XCTUnwrap(storage.damage)
+        XCTAssertNil(damage.skipped)
+        XCTAssertTrue(damage.message.contains("none of your cameras"), damage.message)
+        XCTAssertTrue(damage.message.contains(try XCTUnwrap(preservedCopies().first).lastPathComponent))
+        XCTAssertTrue(SourceStorage.Damage(skipped: 1, copyName: "copy").message.hasPrefix("One of your"))
+        XCTAssertTrue(SourceStorage.Damage(skipped: 3, copyName: "copy").message.hasPrefix("3 of your"))
+    }
+
     func testUndecodableFileIsMovedAsideNotOverwritten() throws {
         let original = "{ this is not valid json"
         let url = try write(original)
@@ -98,7 +130,9 @@ internal final class SourceStorageRecoveryTests: XCTestCase {
 
     func testIntactFileLeavesNoCopy() throws {
         let url = try write("[\(goodEntry)]")
-        XCTAssertEqual(SourceStorage(fileURL: url).load().count, 1)
+        let storage = SourceStorage(fileURL: url)
+        XCTAssertEqual(storage.load().count, 1)
+        XCTAssertNil(storage.damage)
         XCTAssertTrue(try preservedCopies().isEmpty)
     }
 

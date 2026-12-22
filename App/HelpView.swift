@@ -60,9 +60,11 @@ internal struct HelpView: View {
             title: "Add a camera",
             body: """
             In **Settings ▸ Cameras**, add a source by its RTSP URL (it starts with \
-            `rtsp://`), or let ONVIF discovery find cameras on your network. Any \
-            username and password you enter is kept in your macOS Keychain — never in \
-            plain text, logs, or the camera list.
+            `rtsp://`), or let ONVIF discovery find cameras on your network. The \
+            username and password you enter are kept in your macOS Keychain, and so are \
+            the ones written before the `@` in an address. Some cameras want them later \
+            in the address instead (`?user=…&password=…`): those are saved with the \
+            address, as you typed it.
             """
         ),
         HelpTopic(

@@ -47,9 +47,14 @@ internal final class SourceManager {
     /// Cleared by the next save that works.
     private(set) var lastSaveFailed = false
 
-    /// What Settings → Cameras shows above the list while cameras aren't being saved.
+    /// What `load()` found damaged in the saved cameras, with a copy kept. For this
+    /// session only: the next save leaves out what couldn't be loaded.
+    private(set) var damage: SourceStorage.Damage?
+
+    /// What Settings → Cameras shows above the list while cameras aren't being saved, or
+    /// when some saved ones couldn't be loaded.
     var saveProblemMessage: String? {
-        saveRefusal?.message ?? (lastSaveFailed ? SourceStorage.saveFailureMessage : nil)
+        saveRefusal?.message ?? (lastSaveFailed ? SourceStorage.saveFailureMessage : damage?.message)
     }
 
     var onSourceConfigChanged: (() -> Void)?
@@ -63,10 +68,12 @@ internal final class SourceManager {
     }
 
     func load() {
-        sources = storage.load()
+        let saved = storage.load()
         saveRefusal = storage.saveRefusal
         lastSaveFailed = storage.lastSaveFailed
-        moveEmbeddedCredentialsToKeychain()
+        damage = storage.damage
+        sources = SavedLoginMigration.movingLogins(of: saved, to: keychain)
+        if sources != saved { saveSources() }
         for source in sources {
             connectionStatuses[source.id] = .disconnected
         }
@@ -75,6 +82,10 @@ internal final class SourceManager {
             activeSourceID = nil
         } else if let id = stored.flatMap(UUID.init(uuidString:)), sources.contains(where: { $0.id == id }) {
             activeSourceID = id
+        } else if stored != nil, damage != nil {
+            // It may be a camera that couldn't be loaded. Another one in its place would
+            // show in a call without the user having picked it.
+            activeSourceID = nil
         } else {
             activeSourceID = sources.first?.id
         }
@@ -88,7 +99,7 @@ internal final class SourceManager {
     /// to no saved camera.
     func addSource(name: String, sourceType: SourceType, credentials: SourceCredentials? = nil) throws {
         try checkChangesAllowed()
-        let (cleanType, urlCredentials) = Self.sanitizingCredentials(from: sourceType)
+        let (cleanType, urlCredentials) = SavedLoginMigration.sanitizing(sourceType)
         let resolvedCredentials = credentials ?? urlCredentials
         let source = CameraSource(name: name, sourceType: cleanType)
 
@@ -158,7 +169,7 @@ internal final class SourceManager {
         try checkChangesAllowed()
         guard let index = sources.firstIndex(where: { $0.id == id }) else { return }
 
-        let (sanitizedType, _) = Self.sanitizingCredentials(from: sourceType)
+        let (sanitizedType, _) = SavedLoginMigration.sanitizing(sourceType)
         let savedType = sources[index].sourceType
         let cleanType = loaded.map { sanitizedType.keepingMove(savedSince: $0, now: savedType) } ?? sanitizedType
         if cleanType != sanitizedType {
@@ -170,7 +181,11 @@ internal final class SourceManager {
         var updated = sources[index]
         updated.name = name
         updated.sourceType = cleanType
-        updated.updatedAt = Date()
+        // A new date makes the stream connect again. Not for a new name, or for Save
+        // with nothing changed, while the camera is streaming: that cut the picture.
+        if cleanType != savedType || changesLogin(change, for: id) || connectionStatuses[id] != .connected {
+            updated.updatedAt = Date()
+        }
         sources[index] = updated
         defer {
             // Once the edit stands (it is not undone), the launch check's status (only
@@ -311,19 +326,19 @@ internal final class SourceManager {
             unreachableSourceIDs.remove(sourceID)
         }
     }
+}
 
-    private func persist() {
+private extension SourceManager {
+    func persist() {
         saveSources()
         persistActiveSource()
     }
 
-    private func saveSources() {
+    func saveSources() {
         storage.save(sources)
         lastSaveFailed = storage.lastSaveFailed
     }
-}
 
-private extension SourceManager {
     /// Not while saving is refused: the saved file lists last session's cameras, and
     /// the camera picked now need not be one of them.
     func persistActiveSource() {
@@ -336,6 +351,20 @@ private extension SourceManager {
     /// Without a stored value, `load()` picks the first camera, so removing the value
     /// instead turned a camera back on at the next launch.
     static var noActiveSource: String { "" }
+
+    /// Whether `change` leaves the camera with another login than it has now. A stored
+    /// one that can't be read may be another one.
+    func changesLogin(_ change: CredentialChange, for id: UUID) -> Bool {
+        do {
+            switch change {
+            case .keep: return false
+            case .set(let credentials): return try keychain.retrieve(for: id) != credentials
+            case .remove: return try keychain.retrieve(for: id) != nil
+            }
+        } catch {
+            return true
+        }
+    }
 
     func checkChangesAllowed() throws {
         if let saveRefusal { throw SaveRefusedError(refusal: saveRefusal) }
@@ -383,56 +412,6 @@ private extension SourceManager {
         return failure
     }
 
-    /// Older versions could leave credentials inside saved URLs (an RTSP URL with an
-    /// empty user name or with a `/`, `?`, `#` or `@` in its userinfo, or an ONVIF
-    /// stream URI reported by the camera). Moves them out once on load: RTSP
-    /// credentials go to the Keychain unless it already holds some for the source. If
-    /// the Keychain can't be used, the URL is left as it is rather than losing the only
-    /// copy of the credentials. So is an ambiguous URL (see
-    /// `SourceCredentials.hasAmbiguousUserInfo`) whose source already has saved
-    /// credentials: what it holds before its last `@` is only a reading, and may be
-    /// part of the address rather than a login to drop. An ambiguous RTSP URL that
-    /// `URLComponents` still reads as an address is never rewritten either: a login in
-    /// the path (`rtsp://frontdoor.local:554/user=admin&password=p@ss`) would be split at
-    /// the `@` in its password and the address lost. IPCamKit refuses such a URL with a
-    /// message saying how to write the `@`, and the edit form asks for the same fix. An
-    /// ONVIF stream URI goes by the rule it is saved and connected to by
-    /// (`SourceCredentials.strippingUserInfo(fromReportedURI:onvifHost:)`), which splits
-    /// it only where its last `@` ends a login, drops the login it takes out, and
-    /// writes `%40` for an `@` that IPCamKit would refuse after the camera's host or
-    /// an IP address.
-    func moveEmbeddedCredentialsToKeychain() {
-        var migrated = 0
-        for index in sources.indices {
-            let source = sources[index]
-            if Self.hasAmbiguousURLReadableAsAnAddress(source.sourceType) {
-                Log.app.error("Left the saved URL of '\(source.name)' as it is: it can't be read reliably")
-                continue
-            }
-            let (cleanType, urlCredentials) = Self.sanitizingCredentials(from: source.sourceType)
-            guard cleanType != source.sourceType else { continue }
-            if let urlCredentials {
-                do {
-                    if try keychain.retrieve(for: source.id) == nil {
-                        try keychain.save(credentials: urlCredentials, for: source.id)
-                    } else if case .rtsp(let info) = source.sourceType,
-                              SourceCredentials.hasAmbiguousUserInfo(info.url) {
-                        Log.app.error("Left the saved URL of '\(source.name)' as it is: it can't be read reliably")
-                        continue
-                    }
-                } catch {
-                    Log.app.error("Left credentials in the saved URL of '\(source.name)': Keychain unavailable")
-                    continue
-                }
-            }
-            sources[index].sourceType = cleanType
-            migrated += 1
-        }
-        guard migrated > 0 else { return }
-        saveSources()
-        Log.app.info("Rewrote \(migrated) saved camera URL(s) to take out credentials or let IPCamKit read them")
-    }
-
     /// Whether the credentials are gone. A failed delete is logged; after a removal, or
     /// an add that couldn't be saved, it leaves credentials no saved camera uses.
     @discardableResult
@@ -460,40 +439,5 @@ private extension SourceManager {
             Log.app.error("Not saving '\(sourceName)': its stored credentials could not be read (\(error))")
             throw CredentialSaveError()
         }
-    }
-
-    /// Strip credentials embedded in source URLs so they are never written to the
-    /// persisted source JSON. Enforced here, at the persistence boundary, so every
-    /// caller (add, edit, load, future) is covered. Credentials from an `.rtsp` URL are
-    /// returned to be routed to the Keychain. An `.onvif` stream URI comes from the
-    /// camera, and some cameras put their RTSP login in it; that userinfo is dropped,
-    /// since the URI is re-fetched from the camera on every connect and the stored
-    /// copy is only a fallback. It is split at its last `@` only when that `@` ends a
-    /// login (`SourceCredentials.strippingUserInfo(fromReportedURI:onvifHost:)`), so a
-    /// login in its query (`?password=Adm1n@2024`) doesn't cost the address.
-    static func sanitizingCredentials(
-        from sourceType: SourceType
-    ) -> (SourceType, SourceCredentials?) {
-        switch sourceType {
-        case .rtsp(let info):
-            let (cleanedURL, credentials) = SourceCredentials.extractingFromRTSPURL(info.url)
-            return (.rtsp(RTSPSourceInfo(url: cleanedURL)), credentials)
-        case .onvif(var info):
-            let host = info.host
-            info.streamURI = info.streamURI.flatMap { uri in
-                SourceCredentials.strippingUserInfo(fromReportedURI: uri, onvifHost: host)
-            }
-            return (.onvif(info), nil)
-        }
-    }
-
-    /// Whether the saved RTSP URL has ambiguous userinfo (see
-    /// `SourceCredentials.hasAmbiguousUserInfo`) yet parses as an address, so the part
-    /// before its last `@` may well be address rather than login. Not an ONVIF stream
-    /// URI: v1.5 saved those as reported, so this kept the login in
-    /// `rtsp://admin:1234/5@192.168.1.5/s` and `rtsp://admin:pw@192.168.1.5/s?a=b@c`.
-    static func hasAmbiguousURLReadableAsAnAddress(_ sourceType: SourceType) -> Bool {
-        guard case .rtsp(let info) = sourceType, SourceCredentials.hasAmbiguousUserInfo(info.url) else { return false }
-        return URLComponents(cameraURL: info.url) != nil
     }
 }

@@ -70,4 +70,25 @@ internal final class NoActiveCameraTests: XCTestCase {
 
         XCTAssertEqual(relaunched.activeSourceID, relaunched.sources.first?.id)
     }
+
+    /// The active camera's entry is damaged. The first of the others took its place, so a
+    /// call showed a camera the user hadn't picked, and nothing said why.
+    func testNoCameraStandsInForADamagedActiveOne() throws {
+        let sourceManager = try XCTUnwrap(manager)
+        let url = try XCTUnwrap(tempURL)
+        try seed(["Bedroom", "Porch"].map {
+            CameraSource(name: $0, sourceType: .rtsp(RTSPSourceInfo(url: "rtsp://\($0.lowercased())")))
+        })
+        var entries = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [[String: Any]])
+        let porch = try XCTUnwrap(entries[1]["id"] as? String)
+        entries[1]["sourceType"] = "damaged"
+        try JSONSerialization.data(withJSONObject: entries).write(to: url)
+        UserDefaults.standard.set(porch, forKey: LemurCamConfig.activeSourceKey)
+
+        sourceManager.load()
+
+        XCTAssertEqual(sourceManager.sources.map(\.name), ["Bedroom"])
+        XCTAssertNil(sourceManager.activeSourceID)
+        XCTAssertEqual(sourceManager.saveProblemMessage?.hasPrefix("One of your saved cameras is damaged"), true)
+    }
 }
