@@ -40,7 +40,7 @@ internal enum CameraStateDerivation {
         case .enabled:
             return .deriveEnabled
         case .disabled:
-            // Installed but switched off by the user, or uninstalling. Surface a
+            // Installed but switched off by the user. Surface a
             // distinct "disabled" state (honest "re-enable" copy, not "approve"),
             // or installing while our own request is mid-flight.
             return .status(isBusy ? .installing : .disabled)

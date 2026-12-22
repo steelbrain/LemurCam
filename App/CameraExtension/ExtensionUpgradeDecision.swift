@@ -112,9 +112,8 @@ internal enum ExtensionUpgradeDecision {
         if summary.awaitingApproval > 0 { return .awaitingApproval }
         // More than one version that doesn't reduce to exactly one healthy enabled
         // version is the zombie/duplicate state repair fixes. Exactly one enabled
-        // among several (old enabled + new staged for reboot, or old enabled + an
-        // uninstalling copy) is the normal upgrade path — let the enabled route and
-        // the version handshake handle it.
+        // among several (old enabled + new staged for reboot) is the normal upgrade
+        // path — let the enabled route and the version handshake handle it.
         if summary.total > 1, summary.enabledActive != 1 { return .multipleVersions }
         if summary.enabledActive >= 1 { return .enabled }
         return .disabled
@@ -125,10 +124,32 @@ internal enum ExtensionUpgradeDecision {
 /// reduced to plain integers so install classification is testable without
 /// constructing `OSSystemExtensionProperties`.
 internal struct ExtensionPropertiesSummary: Equatable {
+    /// Versions installed, not counting those currently uninstalling.
     let total: Int
     let awaitingApproval: Int
     /// Versions that are enabled and not currently uninstalling.
     let enabledActive: Int
+}
+
+extension ExtensionPropertiesSummary {
+    /// What the reply says about one installed copy.
+    struct Copy {
+        var isAwaitingApproval = false
+        var isEnabled = false
+        var isUninstalling = false
+    }
+
+    /// A copy that only waits for the next restart to be gone is not installed: counted,
+    /// it made one version switched off in System Settings after an update look like
+    /// duplicates to repair.
+    init(copies: [Copy]) {
+        let installed = copies.filter { !$0.isUninstalling }
+        self.init(
+            total: installed.count,
+            awaitingApproval: copies.filter(\.isAwaitingApproval).count,
+            enabledActive: installed.filter(\.isEnabled).count
+        )
+    }
 }
 
 /// Coarse install topology of the camera extension, independent of activation
@@ -140,6 +161,6 @@ internal enum ExtensionInstallClassification: Equatable {
     /// enabled version — orphaned or conflicting duplicates a repair collapses.
     case multipleVersions
     case enabled
-    /// Installed but not enabled (user-disabled or uninstalling).
+    /// Installed but not enabled (switched off in System Settings).
     case disabled
 }

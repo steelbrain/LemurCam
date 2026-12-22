@@ -298,11 +298,10 @@ internal final class CameraExtensionController: NSObject {
     }
 
     private func applyProperties(_ properties: [OSSystemExtensionProperties]) {
-        let summary = ExtensionPropertiesSummary(
-            total: properties.count,
-            awaitingApproval: properties.filter { $0.isAwaitingUserApproval }.count,
-            enabledActive: properties.filter { $0.isEnabled && !$0.isUninstalling }.count
-        )
+        let summary = ExtensionPropertiesSummary(copies: properties.map {
+            .init(isAwaitingApproval: $0.isAwaitingUserApproval, isEnabled: $0.isEnabled,
+                  isUninstalling: $0.isUninstalling)
+        })
         // An older version "waiting to uninstall on reboot" surfaces as isUninstalling;
         // its presence means the swap completes only after a reboot (see applyEnabledState).
         rebootPending = properties.contains { $0.isUninstalling }

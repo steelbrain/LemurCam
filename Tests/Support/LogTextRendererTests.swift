@@ -45,6 +45,21 @@ internal final class LogTextRendererTests: XCTestCase {
         XCTAssertEqual(storage.string, "b\nc\nd\n")
     }
 
+    /// Once the store was full, every new line took away what the user had selected.
+    func testATrimmedLineLeavesTheSelectionOnItsText() throws {
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        let shown = try XCTUnwrap(textView.textStorage)
+        let renderer = makeRenderer()
+        let all = entries(["first", "second", "third", "fourth"])
+        renderer.update(shown, to: Array(all.prefix(3)))
+        textView.setSelectedRange((shown.string as NSString).range(of: "second"))
+
+        XCTAssertTrue(renderer.update(shown, to: Array(all.dropFirst())))
+
+        XCTAssertEqual(shown.string, "second\nthird\nfourth\n")
+        XCTAssertEqual((shown.string as NSString).substring(with: textView.selectedRange()), "second")
+    }
+
     func testClearingAndStartingOver() {
         let renderer = makeRenderer()
         renderer.update(storage, to: entries(["a", "b"]))

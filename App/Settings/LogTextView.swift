@@ -54,12 +54,14 @@ internal final class LogTextRenderer {
         let kept = lines.count - trimmed
         guard trimmed > 0 || kept < entries.count else { return false }
 
-        storage.beginEditing()
         if trimmed > 0 {
+            // An edit of its own: in one with the append, the edited range is the whole
+            // text, and the text view drops the user's selection.
             let length = lines.prefix(trimmed).reduce(0) { $0 + $1.length }
             storage.deleteCharacters(in: NSRange(location: 0, length: length))
             lines.removeFirst(trimmed)
         }
+        storage.beginEditing()
         for entry in entries.dropFirst(kept) {
             let line = format(entry)
             storage.append(line)

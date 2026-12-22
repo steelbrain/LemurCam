@@ -96,27 +96,37 @@ internal struct DiscoveryView: View {
 
     private var scanningDeviceList: some View {
         List(devices) { device in
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(device.name ?? "Unknown Camera").fontWeight(.medium)
-                    HStack(spacing: 4) {
-                        Text(device.host).font(.caption).foregroundStyle(.secondary)
-                        if let manufacturer = device.manufacturer {
-                            Text("\u{00B7}").foregroundStyle(.secondary)
-                            Text(manufacturer).font(.caption).foregroundStyle(.secondary)
-                        }
-                        if let model = device.model {
-                            Text(model).font(.caption).foregroundStyle(.secondary)
-                        }
+            // A button, not a tap gesture: Full Keyboard Access and VoiceOver reach only
+            // a button.
+            Button {
+                selectDevice(device)
+            } label: {
+                deviceRow(device)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func deviceRow(_ device: DiscoveredDevice) -> some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(device.name ?? "Unknown Camera").fontWeight(.medium)
+                HStack(spacing: 4) {
+                    Text(device.host).font(.caption).foregroundStyle(.secondary)
+                    if let manufacturer = device.manufacturer {
+                        Text("\u{00B7}").foregroundStyle(.secondary)
+                        Text(manufacturer).font(.caption).foregroundStyle(.secondary)
+                    }
+                    if let model = device.model {
+                        Text(model).font(.caption).foregroundStyle(.secondary)
                     }
                 }
-                Spacer()
-                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
             }
-            .padding(.vertical, 4)
-            .contentShape(Rectangle())
-            .onTapGesture { selectDevice(device) }
+            Spacer()
+            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.tertiary)
         }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
     }
 
     private var scanningFooter: some View {

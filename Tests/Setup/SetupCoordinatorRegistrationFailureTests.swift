@@ -36,6 +36,18 @@ internal final class SetupCoordinatorRegistrationFailureTests: XCTestCase {
         return harness
     }
 
+    /// macOS can report "Operation not permitted" for a helper it did register and that
+    /// only waits for the user's approval. Then the approval is what to ask for.
+    func testAnErrorForAHelperThatOnlyNeedsApprovalAsksForIt() throws {
+        let harness = try XCTUnwrap(fixture)
+        harness.helper.failedRegistrationNeedsApproval = true
+
+        harness.coordinator.enableMicrophone()
+
+        XCTAssertEqual(harness.helper.registrations, 1)
+        XCTAssertEqual(harness.coordinator.micStatus, .needsApproval)
+    }
+
     func testRoutineRefreshesKeepTheReasonWhileTheHelperIsNotRegistered() throws {
         let harness = try failRegistration()
 

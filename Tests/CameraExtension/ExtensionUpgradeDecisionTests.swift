@@ -211,6 +211,24 @@ internal final class ExtensionUpgradeDecisionTests: XCTestCase {
         XCTAssertEqual(classify(total: 2, awaiting: 0, enabled: 0), .multipleVersions)
     }
 
+    /// After an update without a restart, macOS still lists the old copy, waiting to be
+    /// uninstalled. With the new one switched off in System Settings, that looked like
+    /// duplicates, and the app offered a repair instead of saying it was off.
+    func testACopyWaitingToBeUninstalledIsNotInstalled() {
+        func classify(_ copies: ExtensionPropertiesSummary.Copy...) -> ExtensionInstallClassification {
+            ExtensionUpgradeDecision.classifyInstall(ExtensionPropertiesSummary(copies: copies))
+        }
+        let leaving = ExtensionPropertiesSummary.Copy(isUninstalling: true)
+        XCTAssertEqual(classify(leaving, .init()), .disabled)
+        XCTAssertEqual(classify(leaving, .init(isEnabled: true)), .enabled)
+        XCTAssertEqual(classify(leaving, .init(isAwaitingApproval: true)), .awaitingApproval)
+        XCTAssertEqual(classify(leaving), .notInstalled)
+        XCTAssertEqual(classify(leaving, leaving), .notInstalled)
+        XCTAssertEqual(classify(.init(isEnabled: true, isUninstalling: true)), .notInstalled)
+        XCTAssertEqual(classify(.init(), .init()), .multipleVersions)
+        XCTAssertEqual(classify(), .notInstalled)
+    }
+
     func testMultipleEnabledVersionsNeedRepair() {
         // Conflicting duplicates both enabled.
         XCTAssertEqual(classify(total: 2, awaiting: 0, enabled: 2), .multipleVersions)

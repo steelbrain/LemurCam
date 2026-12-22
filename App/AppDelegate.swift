@@ -32,6 +32,7 @@ internal final class AppDelegate: NSObject, NSApplicationDelegate {
     /// at the next launch if the upgrade-pending state persists.
     private var launchNudgeDismissed = false
     private var globalClickMonitor: Any?
+    private var sheetObserver: (any NSObjectProtocol)?
     /// True once `applicationDidFinishLaunching` got past the launch guards and set
     /// the app up. A guard that quits before then must not hit the quit prompt.
     private(set) var hasFinishedLaunching = false
@@ -56,6 +57,7 @@ internal final class AppDelegate: NSObject, NSApplicationDelegate {
         if terminateIfAlreadyRunning() { return }
         if terminateIfNotInApplications() { return }
 
+        sheetObserver = NSApplication.allowTerminationWhileSheetsShow()
         DualLogger.onEmit = { category, level, message in
             Task { @MainActor in
                 LogStore.shared.append(category: category, level: level, message: message)

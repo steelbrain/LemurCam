@@ -89,6 +89,20 @@ internal final class AppLifecycleDecisionTests: XCTestCase {
         XCTAssertFalse(sheet.preventsApplicationTerminationWhenModal)
     }
 
+    /// Command-Q, the Dock's Quit and a logout don't go through the app's own quit.
+    @MainActor
+    func testEverySheetThatOpensCanBeQuitOver() async {
+        let center = NotificationCenter()
+        let sheet = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+        let observer = NSApplication.allowTerminationWhileSheetsShow(in: { [sheet] }, center: center)
+        defer { center.removeObserver(observer) }
+        XCTAssertTrue(sheet.preventsApplicationTerminationWhenModal)
+
+        center.post(name: NSWindow.willBeginSheetNotification, object: nil)
+        for _ in 0..<100 where sheet.preventsApplicationTerminationWhenModal { await Task.yield() }
+        XCTAssertFalse(sheet.preventsApplicationTerminationWhenModal)
+    }
+
     // MARK: - Duplicate-instance guard
 
     func testNoOtherInstanceContinuesLaunch() {

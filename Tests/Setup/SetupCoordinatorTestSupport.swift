@@ -14,12 +14,17 @@ internal final class FakeAudioHelper: AudioHelperClient {
     private(set) var loginItemsOpened = 0
     /// Set to make registering fail with it, leaving the helper's state as it is.
     var registrationError: (any Error)?
+    /// Makes a registration that fails leave the helper waiting for approval all the same.
+    var failedRegistrationNeedsApproval = false
 
     /// Registering leaves the helper waiting for the user's approval, as it does
     /// the first time (unless `registrationError` makes it fail).
     func registerHelper() throws {
         registrations += 1
-        if let registrationError { throw registrationError }
+        if let registrationError {
+            if failedRegistrationNeedsApproval { state = .requiresApproval }
+            throw registrationError
+        }
         state = .requiresApproval
     }
 

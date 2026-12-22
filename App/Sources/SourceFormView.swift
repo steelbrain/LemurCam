@@ -167,11 +167,7 @@ internal struct SourceFormView: View {
             if let problem = ONVIFHostInput.problem(with: onvifHost) {
                 Text(problem).font(.caption).foregroundStyle(.red)
             }
-            HStack {
-                Text("Port")
-                TextField("Port", value: $onvifPort, format: .number.grouping(.never))
-                    .multilineTextAlignment(.trailing)
-            }
+            TextField("Port", value: $onvifPort, format: .number.grouping(.never))
             Toggle("Use HTTPS", isOn: $onvifUseHTTPS)
             plainHTTPToggle
             Button {

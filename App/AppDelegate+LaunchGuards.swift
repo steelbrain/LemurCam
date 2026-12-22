@@ -217,6 +217,21 @@ extension NSApplication {
     static func allowTermination(whileShowing windows: [NSWindow]) {
         for window in windows { window.preventsApplicationTerminationWhenModal = false }
     }
+
+    /// Lets every sheet and alert that opens from now on be quit over. Command-Q, the
+    /// Dock's Quit, and logging out, restarting or shutting down the Mac go to AppKit
+    /// and not through `terminateWithSheetsOpen()`, so an open Add Camera form ignored
+    /// the first two and stopped the others. AppKit announces a sheet before it is one
+    /// of the app's windows, hence the wait for the next turn of the main actor. Returns
+    /// the observer, to keep for as long as that holds.
+    static func allowTerminationWhileSheetsShow(
+        in windows: @escaping @MainActor @Sendable () -> [NSWindow] = { NSApp.windows },
+        center: NotificationCenter = .default
+    ) -> any NSObjectProtocol {
+        center.addObserver(forName: NSWindow.willBeginSheetNotification, object: nil, queue: nil) { _ in
+            Task { @MainActor in allowTermination(whileShowing: windows()) }
+        }
+    }
 }
 
 // MARK: - Becoming Active

@@ -307,6 +307,10 @@ extension SetupCoordinator {
         do {
             try audioInstaller.registerHelper()
             micStatus = .needsApproval
+        } catch where audioInstaller.state == .requiresApproval {
+            // Registered, but macOS also reports that it may not run yet: what is left
+            // is the approval.
+            micStatus = .needsApproval
         } catch {
             let failure = MicrophoneStatus.failed("Couldn’t register the audio helper: \(error.localizedDescription)")
             micRegistrationFailure = failure
