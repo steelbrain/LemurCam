@@ -56,6 +56,23 @@ internal final class PreviewDownscaleTests: XCTestCase {
         XCTAssertEqual(image.height, 240)
     }
 
+    /// A recorder's 960x1080 picture of a 16:9 scene was shown at half its width.
+    func testRenderShowsAFrameWithWidePixelsAtItsShape() throws {
+        let buffer = try TestPixelBuffer.make(width: 960, height: 1080, pixelAspectRatio: (2, 1))
+        let image = try XCTUnwrap(PreviewFrameRenderer.downscaledPreviewImage(
+            from: buffer, context: CIContext(), maxHeight: 360
+        ))
+        XCTAssertEqual(image.width, 640, accuracy: 1)
+        XCTAssertEqual(image.height, 360, accuracy: 1)
+
+        let small = try TestPixelBuffer.make(width: 352, height: 288, pixelAspectRatio: (12, 11))
+        let unscaled = try XCTUnwrap(PreviewFrameRenderer.downscaledPreviewImage(
+            from: small, context: CIContext(), maxHeight: 360
+        ))
+        XCTAssertEqual(unscaled.width, 384, accuracy: 1)
+        XCTAssertEqual(unscaled.height, 288, accuracy: 1)
+    }
+
     // MARK: - Helpers
 
     private func makePixelBuffer(width: Int, height: Int) throws -> CVPixelBuffer {

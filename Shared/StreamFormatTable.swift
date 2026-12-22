@@ -90,12 +90,14 @@ internal enum StreamFormatTable {
         dimensions.firstIndex { $0.width == resolution.width && $0.height == resolution.height }
     }
 
-    /// Whether a frame of this size and pixel format can go to a consumer of
-    /// `resolution` as it is, or must be scaled to it first.
-    static func passesThrough(
-        width: Int, height: Int, pixelFormat framePixelFormat: OSType,
-        to resolution: LemurCamConfig.Resolution
-    ) -> Bool {
-        width == Int(resolution.width) && height == Int(resolution.height) && framePixelFormat == pixelFormat
+    /// The resolution whose consumers `frame` can go to as it is; nil when it must be
+    /// scaled for any. Its pixels must be square too, as in every advertised format.
+    static func resolution(of frame: CVPixelBuffer) -> LemurCamConfig.Resolution? {
+        guard CVPixelBufferGetPixelFormatType(frame) == pixelFormat, PixelAspectRatio.isSquare(in: frame) else {
+            return nil
+        }
+        return resolutions.first {
+            CVPixelBufferGetWidth(frame) == Int($0.width) && CVPixelBufferGetHeight(frame) == Int($0.height)
+        }
     }
 }

@@ -6,7 +6,8 @@ import VideoToolbox
 /// Scales the app's frames to one of the camera's resolutions for the source
 /// stream. The app sends frames at the IP camera's own size; an app using the
 /// virtual camera gets the size of the format it runs in. The picture keeps its
-/// aspect ratio, with black bars filling the rest (`kVTScalingMode_Letterbox`).
+/// aspect ratio, with black bars filling the rest (`kVTScalingMode_Letterbox`), also
+/// when the camera's pixels aren't square (`PixelAspectRatio`): the output's are.
 ///
 /// One scaler serves one resolution: `ExtensionDeviceRuntime` makes one when the
 /// first frame needs scaling to a new format, not per frame, and lends it to one
@@ -22,6 +23,10 @@ internal final class SinkFrameScaler: Sendable {
         var failing = false
     }
 
+    /// The extension's log (`Log.ext`), which only the extension has; the app compiles
+    /// this file for its unit tests.
+    private static let log = DualLogger(subsystem: "cam.lemur", category: "extension")
+
     let resolution: LemurCamConfig.Resolution
     private let session: SendableRetainedReference<VTPixelTransferSession>
     private let pool: SendableRetainedReference<CVPixelBufferPool>
@@ -34,11 +39,21 @@ internal final class SinkFrameScaler: Sendable {
             allocator: kCFAllocatorDefault, pixelTransferSessionOut: &createdSession
         )
         guard sessionStatus == noErr, let createdSession else {
-            Log.ext.error("Couldn't create a pixel transfer session for \(resolution.rawValue): \(sessionStatus)")
+            Self.log.error("Couldn't create a pixel transfer session for \(resolution.rawValue): \(sessionStatus)")
             return nil
         }
         VTSessionSetProperty(
             createdSession, key: kVTPixelTransferPropertyKey_ScalingMode, value: kVTScalingMode_Letterbox
+        )
+        // Without it the output takes the source's pixel shape and is letterboxed as if
+        // the source's pixels were square.
+        let squarePixels = [
+            kCMFormatDescriptionKey_PixelAspectRatioHorizontalSpacing: 1,
+            kCMFormatDescriptionKey_PixelAspectRatioVerticalSpacing: 1
+        ]
+        VTSessionSetProperty(
+            createdSession, key: kVTPixelTransferPropertyKey_DestinationPixelAspectRatio,
+            value: squarePixels as CFDictionary
         )
         VTSessionSetProperty(createdSession, key: kVTPixelTransferPropertyKey_RealTime, value: kCFBooleanTrue)
 
@@ -51,7 +66,7 @@ internal final class SinkFrameScaler: Sendable {
         var createdPool: CVPixelBufferPool?
         let poolStatus = CVPixelBufferPoolCreate(kCFAllocatorDefault, nil, attributes as CFDictionary, &createdPool)
         guard poolStatus == kCVReturnSuccess, let createdPool else {
-            Log.ext.error("Couldn't create a \(resolution.rawValue) pixel buffer pool: \(poolStatus)")
+            Self.log.error("Couldn't create a \(resolution.rawValue) pixel buffer pool: \(poolStatus)")
             VTPixelTransferSessionInvalidate(createdSession)
             return nil
         }
@@ -120,7 +135,7 @@ internal final class SinkFrameScaler: Sendable {
             return !cache.failing
         }
         if firstInRun {
-            Log.ext.error("Couldn't make a \(what) at \(resolution.rawValue) (\(status)); sending frames unscaled")
+            Self.log.error("Couldn't make a \(what) at \(resolution.rawValue) (\(status)); sending frames unscaled")
         }
         return nil
     }

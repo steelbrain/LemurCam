@@ -102,22 +102,30 @@ internal final class StreamFormatTableTests: XCTestCase {
 
     // MARK: - Pass-through
 
-    func testOnlyAFrameOfTheTargetSizeAndPixelFormatPassesThrough() {
+    func testOnlyAFrameOfAnOfferedSizeAndPixelFormatPassesThrough() throws {
         let nv12 = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
-        XCTAssertTrue(StreamFormatTable.passesThrough(width: 1920, height: 1080, pixelFormat: nv12, to: .hd1080))
-        XCTAssertFalse(StreamFormatTable.passesThrough(width: 1280, height: 720, pixelFormat: nv12, to: .hd1080))
-        XCTAssertFalse(StreamFormatTable.passesThrough(width: 1920, height: 1088, pixelFormat: nv12, to: .hd1080))
-        XCTAssertFalse(StreamFormatTable.passesThrough(width: 2304, height: 1296, pixelFormat: nv12, to: .hd1080))
-        XCTAssertFalse(
-            StreamFormatTable.passesThrough(
-                width: 1920, height: 1080, pixelFormat: kCVPixelFormatType_32BGRA, to: .hd1080
+        func resolution(
+            _ width: Int, _ height: Int, _ pixelFormat: OSType = nv12
+        ) throws -> LemurCamConfig.Resolution? {
+            StreamFormatTable.resolution(
+                of: try TestPixelBuffer.make(width: width, height: height, pixelFormat: pixelFormat)
             )
-        )
-        XCTAssertFalse(
-            StreamFormatTable.passesThrough(
-                width: 1920, height: 1080, pixelFormat: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange, to: .hd1080
-            )
-        )
+        }
+        XCTAssertEqual(try resolution(1920, 1080), .hd1080)
+        XCTAssertEqual(try resolution(1280, 720), .hd720)
+        XCTAssertNil(try resolution(1920, 1088))
+        XCTAssertNil(try resolution(2304, 1296))
+        XCTAssertNil(try resolution(1920, 1080, kCVPixelFormatType_32BGRA))
+        XCTAssertNil(try resolution(1920, 1080, kCVPixelFormatType_420YpCbCr8BiPlanarFullRange))
+    }
+
+    func testAFrameWhosePixelsAreNotSquareIsScaled() throws {
+        XCTAssertNil(StreamFormatTable.resolution(
+            of: try TestPixelBuffer.make(width: 1280, height: 720, pixelAspectRatio: (3, 4))
+        ))
+        XCTAssertEqual(StreamFormatTable.resolution(
+            of: try TestPixelBuffer.make(width: 1280, height: 720, pixelAspectRatio: (1, 1))
+        ), .hd720)
     }
 
     // MARK: - Defaults

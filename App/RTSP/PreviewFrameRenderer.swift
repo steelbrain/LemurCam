@@ -69,14 +69,16 @@ internal final class PreviewFrameRenderer: Sendable {
     /// not exceed `maxHeight`. Rendering at full source resolution (up to 4K) and then
     /// shrinking in the view wastes a large GPU->CPU readback every preview frame;
     /// downscaling before `createCGImage` shrinks that copy with no visible change at
-    /// the preview's display size.
+    /// the preview's display size. The image has square pixels, so a frame whose own
+    /// aren't is made wider or narrower (`PixelAspectRatio`).
     static func downscaledPreviewImage(
         from pixelBuffer: CVPixelBuffer, context: CIContext, maxHeight: CGFloat
     ) -> CGImage? {
         let ciImage = CIImage(cvPixelBuffer: pixelBuffer)
         let factor = previewDownscaleFactor(sourceHeight: ciImage.extent.height, maxHeight: maxHeight)
-        let image = factor < 1
-            ? ciImage.transformed(by: CGAffineTransform(scaleX: factor, y: factor))
+        let widthFactor = factor * PixelAspectRatio.width(of: pixelBuffer)
+        let image = factor < 1 || widthFactor != 1
+            ? ciImage.transformed(by: CGAffineTransform(scaleX: widthFactor, y: factor))
             : ciImage
         return context.createCGImage(image, from: image.extent)
     }

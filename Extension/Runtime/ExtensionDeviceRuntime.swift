@@ -77,14 +77,11 @@ internal final class ExtensionDeviceRuntime: Sendable {
             return FormatUpdate(applied: applied, retired: retired)
         }
 
-        mutating func route(
-            width: Int, height: Int, pixelFormat: OSType, now: UInt64
-        ) -> ForwardRoute {
+        /// `fits` is the resolution the frame already has (`StreamFormatTable.resolution(of:)`).
+        mutating func route(frameThatFits fits: LemurCamConfig.Resolution?, now: UInt64) -> ForwardRoute {
             guard streaming.forwardsSinkFrames, let stream = sourceStream else { return .drop }
             let target = format.active
-            let passesThrough = target.resolution == unscalableResolution || StreamFormatTable.passesThrough(
-                width: width, height: height, pixelFormat: pixelFormat, to: target.resolution
-            )
+            let passesThrough = target.resolution == unscalableResolution || target.resolution == fits
             // Another frame is being scaled; this one would have to wait for it.
             if !passesThrough, scalerInUse { return .drop }
             guard pacer.admit(atNanoseconds: now, frameDurationNanoseconds: target.frameDurationNanoseconds) else {
@@ -242,12 +239,10 @@ extension ExtensionDeviceRuntime {
     /// matches goes out as it is, without a copy.
     func forwardSinkFrame(_ sampleBuffer: CMSampleBuffer) {
         guard let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        let width = CVPixelBufferGetWidth(pixelBuffer)
-        let height = CVPixelBufferGetHeight(pixelBuffer)
-        let pixelFormat = CVPixelBufferGetPixelFormatType(pixelBuffer)
+        let fits = StreamFormatTable.resolution(of: pixelBuffer)
         let now = HostTimeNanoseconds.now()
 
-        switch state.withLock({ $0.route(width: width, height: height, pixelFormat: pixelFormat, now: now) }) {
+        switch state.withLock({ $0.route(frameThatFits: fits, now: now) }) {
         case .drop:
             return
         case .passThrough(let stream):
