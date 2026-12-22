@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode, type SVGProps } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref, type SVGProps } from "react";
 import { usePrefersReducedMotion } from "./usePrefersReducedMotion";
 
 /* Shared pieces of the macOS recreations: window chrome, controls and the SF
@@ -286,6 +286,7 @@ export function MacButton({
   ariaLabel,
   title,
   className = "",
+  ref,
 }: {
   children: ReactNode;
   onClick?: () => void;
@@ -295,6 +296,7 @@ export function MacButton({
   ariaLabel?: string;
   title?: string;
   className?: string;
+  ref?: Ref<HTMLButtonElement>;
 }) {
   const look =
     variant === "prominent"
@@ -312,6 +314,7 @@ export function MacButton({
         : "h-[24px] rounded-[6px] px-3 text-[13px]";
   return (
     <button
+      ref={ref}
       type="button"
       onClick={onClick}
       disabled={disabled}

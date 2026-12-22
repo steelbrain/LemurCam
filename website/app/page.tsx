@@ -60,7 +60,7 @@ const SETTINGS_PANES: [string, ReactNode][] = [
   ["Preview", "The active camera’s live picture, with its resolution, codec and frame rate."],
   [
     "General",
-    "Launch at Login, and the virtual camera’s resolution (720p, 1080p, 1440p or 4K) and frame rate (30 or 60 fps).",
+    "Launch at Login, and the virtual camera’s resolution (720p, 1080p, 1440p or 4K) and frame rate (30 or 60 fps). Under Advanced, how much video LemurCam buffers: 200 ms, 100 ms or none.",
   ],
   ["Logs", "The app’s log, with Copy All and Clear."],
 ];
@@ -217,9 +217,9 @@ export default function Home() {
               in the app, of the Settings panes only Preview keeps the camera connected; switch panes,
               then open Logs to see it. The cameras, log lines and test-pattern video are samples.
               Open Guided Setup… takes you to the setup window above, buttons that open sheets do
-              nothing, and Resolution and Frame Rate only change their menus. The windows are drawn
-              in the macOS 26 style with approximate colors; on a narrow screen the sidebar becomes a
-              row.
+              nothing, and Resolution, Frame Rate and Video Buffer only change their menus. The
+              windows are drawn in the macOS 26 style with approximate colors; on a narrow screen the
+              sidebar becomes a row.
             </figcaption>
           </figure>
         </Section>

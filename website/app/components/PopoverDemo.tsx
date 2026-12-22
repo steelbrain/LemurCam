@@ -114,8 +114,10 @@ export default function PopoverDemo() {
   const toggle = () => {
     const next = !open;
     setOpen(next);
-    // Closing the popover drops its preview demand; opening it connects again.
-    if (next && state === "running") connect(activeId);
+    // Closing the popover drops its preview demand; opening it connects again. Any
+    // other state has no demand, and a repair in progress goes on while it is closed.
+    if (state !== "running") return;
+    if (next) connect(activeId);
     else timers.cancelAll();
   };
 

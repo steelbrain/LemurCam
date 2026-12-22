@@ -56,9 +56,9 @@ import {
      timers instead of real network and install work.
    - Open Guided Setup… scrolls to the setup window's recreation. Buttons that
      open sheets (add or discover a camera) and Re-check Now do nothing here.
-   - Resolution and Frame Rate only change their menus here. The caption under
-     them is GeneralSettingsView.formatCaption, which says what they do in the
-     app.
+   - Resolution, Frame Rate and Video Buffer only change their menus here. The
+     captions under them are GeneralSettingsView.formatCaption and
+     videoBufferCaption, which say what they do in the app.
    - The About section leaves out the "Version …" line so the site never shows
      a stale version.
    - On narrow screens the sidebar is drawn as a row above the pane. */
@@ -74,6 +74,10 @@ const TABS: { id: SettingsPane; label: string; icon: (p: { className?: string })
 // LemurCamConfig.Resolution / FrameRate, with their defaults.
 const RESOLUTIONS = ["720p", "1080p", "1440p", "4K"] as const;
 const FRAME_RATES = [30, 60] as const;
+
+// VideoBufferSetting, with its default.
+const VIDEO_BUFFERS = ["Off", "100 ms", "200 ms"] as const;
+const DEFAULT_VIDEO_BUFFER = "200 ms";
 
 type LogCategory = "app" | "ipc" | "rtsp";
 type LogEntry = {
@@ -207,6 +211,7 @@ function StatusCard({
 
 /** confirmationDialog("Remove the LemurCam microphone?") as macOS draws it: an alert. */
 function RemoveMicDialog({ onRemove, onCancel }: { onRemove: () => void; onCancel: () => void }) {
+  const removeRef = useRef<HTMLButtonElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     cancelRef.current?.focus();
@@ -221,6 +226,12 @@ function RemoveMicDialog({ onRemove, onCancel }: { onRemove: () => void; onCance
         aria-describedby="remove-mic-message"
         onKeyDown={(e) => {
           if (e.key === "Escape") onCancel();
+          // Modal: Tab stays on the dialog's two buttons.
+          if (e.key === "Tab") {
+            e.preventDefault();
+            const onCancelButton = document.activeElement === cancelRef.current;
+            (onCancelButton ? removeRef : cancelRef).current?.focus();
+          }
         }}
         className="w-[260px] rounded-[16px] bg-mac-popover p-4 text-center mac-shadow"
       >
@@ -233,7 +244,7 @@ function RemoveMicDialog({ onRemove, onCancel }: { onRemove: () => void; onCance
           anytime without approving again.
         </p>
         <div className="mt-4 flex flex-col gap-2">
-          <MacButton variant="destructive" onClick={onRemove} className="w-full">
+          <MacButton ref={removeRef} variant="destructive" onClick={onRemove} className="w-full">
             Remove Microphone
           </MacButton>
           <button
@@ -262,6 +273,7 @@ function StatusPane({
   onOpenSetup: () => void;
 }) {
   const [confirming, setConfirming] = useState(false);
+  const removeMicRef = useRef<HTMLButtonElement>(null);
 
   const micCard: { state: CardState; text: string; action?: ReactNode } =
     micStatus === "ready"
@@ -269,7 +281,7 @@ function StatusPane({
           state: "ready",
           text: "Running",
           action: (
-            <MacButton variant="destructive" onClick={() => setConfirming(true)}>
+            <MacButton ref={removeMicRef} variant="destructive" onClick={() => setConfirming(true)}>
               Remove Microphone…
             </MacButton>
           ),
@@ -304,14 +316,17 @@ function StatusPane({
           statusText={micCard.text}
           action={micCard.action}
         />
-        <div className="flex justify-between gap-2 px-1">
+        <div className="flex flex-wrap justify-between gap-2 px-1">
           <MacButton onClick={onOpenSetup}>Open Guided Setup…</MacButton>
           <MacButton>Re-check Now</MacButton>
         </div>
       </div>
       {confirming && (
         <RemoveMicDialog
-          onCancel={() => setConfirming(false)}
+          onCancel={() => {
+            setConfirming(false);
+            removeMicRef.current?.focus();
+          }}
           onRemove={() => {
             setConfirming(false);
             onRemoveMic();
@@ -452,7 +467,12 @@ function PreviewPane({
 // General
 // ---------------------------------------------------------------------------
 
-type GeneralSettings = { launchAtLogin: boolean; resolution: string; frameRate: string };
+type GeneralSettings = {
+  launchAtLogin: boolean;
+  resolution: string;
+  frameRate: string;
+  videoBuffer: string;
+};
 
 function GeneralPane({
   settings,
@@ -461,7 +481,7 @@ function GeneralPane({
   settings: GeneralSettings;
   onChange: (settings: GeneralSettings) => void;
 }) {
-  const { launchAtLogin, resolution, frameRate } = settings;
+  const { launchAtLogin, resolution, frameRate, videoBuffer } = settings;
 
   return (
     <div className="space-y-5 p-5">
@@ -516,6 +536,33 @@ function GeneralPane({
           The LemurCam camera uses this format unless an app picks its own. A change here applies
           right away, or once no app is using the camera. A format an app picks stays until the next
           change.
+        </p>
+      </FormSection>
+
+      <FormSection header="Advanced">
+        <FormRow label="Video Buffer">
+          <span className="inline-flex items-center gap-2">
+            <FormPopUp
+              label="Video Buffer"
+              value={videoBuffer}
+              options={VIDEO_BUFFERS.map((b) => ({ value: b, label: b }))}
+              onChange={(b) => onChange({ ...settings, videoBuffer: b })}
+            />
+            <MacButton
+              onClick={() => onChange({ ...settings, videoBuffer: DEFAULT_VIDEO_BUFFER })}
+              disabled={videoBuffer === DEFAULT_VIDEO_BUFFER}
+              title={`Go back to the default, ${DEFAULT_VIDEO_BUFFER}`}
+            >
+              Reset
+            </MacButton>
+          </span>
+        </FormRow>
+        {/* GeneralSettingsView.videoBufferCaption: .caption, .secondary */}
+        <p className="py-2 text-[10px] leading-snug text-mac-secondary">
+          LemurCam holds this much of the camera’s video before sending it on, which smooths over
+          short pauses in the camera’s video. Less buffer means less delay, and pauses show as
+          stutters. Off sends each frame on as soon as it’s decoded. Lower it if the picture lags
+          behind a separate microphone.
         </p>
       </FormSection>
     </div>
@@ -621,6 +668,7 @@ export default function AppWindow() {
     launchAtLogin: false,
     resolution: "1080p",
     frameRate: "60",
+    videoBuffer: DEFAULT_VIDEO_BUFFER,
   });
 
   const log = (category: LogCategory, message: string) => {
