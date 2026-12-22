@@ -15,7 +15,12 @@ internal final class FrameDisplayOrderTests: XCTestCase {
 
     /// `groups` groups of a P-frame and the two B-frames shown before it, after frame 0.
     private func sentWithTwoBFrames(groups: Int) -> [Int] {
-        [0] + (0..<groups).flatMap { [$0 * 3 + 3, $0 * 3 + 1, $0 * 3 + 2] }
+        // Typed: Xcode 26's compiler gives up on it otherwise.
+        let sent: [[Int]] = (0..<groups).map { group in
+            let last = group * 3
+            return [last + 3, last + 1, last + 2]
+        }
+        return [0] + sent.joined()
     }
 
     func testBFramesAreShownInDisplayOrder() {
@@ -32,8 +37,10 @@ internal final class FrameDisplayOrderTests: XCTestCase {
     func testABFramePyramidIsShownInDisplayOrder() {
         var order = FrameDisplayOrder<Int>()
 
-        let sent = [0] + (0..<10).flatMap { group in [4, 2, 1, 3].map { group * 4 + $0 } }
-        let out = shown(sent, in: &order)
+        let groups: [[Int]] = (0..<10).map { group in
+            [4, 2, 1, 3].map { group * 4 + $0 }
+        }
+        let out = shown([0] + groups.joined(), in: &order)
 
         XCTAssertEqual(order.depth, 2)
         XCTAssertEqual(out, out.sorted(), "never backwards")
