@@ -65,6 +65,13 @@ internal enum ONVIFDeviceIdentity {
         return false
     }
 
+    /// Whether `saved` and `reported` name the same device, compared as above by value:
+    /// a camera can write its UUID one way in one reply and another way in the next.
+    static func isSameDevice(_ saved: String?, _ reported: String?) -> Bool {
+        guard let identity = Identity(saved) else { return false }
+        return identity == Identity(reported)
+    }
+
     // MARK: - Private
 
     private enum Identity: Equatable {

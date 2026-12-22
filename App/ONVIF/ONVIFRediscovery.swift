@@ -75,7 +75,7 @@ internal enum ONVIFRediscovery {
 
     static func outcome(for info: ONVIFSourceInfo, among devices: [DiscoveredDevice]) -> Outcome {
         guard let uuid = info.deviceUUID, !uuid.isEmpty else { return .notFound }
-        let matches = devices.filter { $0.endpointUUID == uuid }
+        let matches = devices.filter { ONVIFDeviceIdentity.isSameDevice(uuid, $0.endpointUUID) }
         guard let device = matches.first else { return .notFound }
         guard Set(matches.map(Address.init(device:))).count == 1 else { return .ambiguous }
 

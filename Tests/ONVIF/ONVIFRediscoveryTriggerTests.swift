@@ -71,6 +71,20 @@ internal final class ONVIFRediscoveryTriggerTests: XCTestCase {
         XCTAssertEqual(harness.scanCount, 1)
     }
 
+    /// Only the one with a DOCTYPE did: any other page, or an empty reply, left the camera
+    /// looked for at the other device's address for good.
+    func testAnyOtherReplyThatIsNotXMLTriggersAScanToo() async throws {
+        let harness = try XCTUnwrap(fixture)
+        let source = try harness.addCamera(host: "192.168.77.24")
+        for (index, page) in ["<html><body>Router<br>login</body></html>", "OK", ""].enumerated() {
+            harness.stub(host: "192.168.77.24", ONVIFStubURLProtocol.Reply(body: Data(page.utf8)))
+
+            _ = try await StreamCoordinator.attemptONVIFResolve(params: harness.params(for: source, scanResult: []))
+
+            XCTAssertEqual(harness.scanCount, index + 1, page)
+        }
+    }
+
     /// The loop's trigger, now reachable from more errors: the scan finds the camera
     /// where it was saved. Nothing is written and nothing restarts the resolve.
     func testUnmovedCameraAfterHTTPErrorSavesNothing() async throws {

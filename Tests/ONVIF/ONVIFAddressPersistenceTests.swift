@@ -109,6 +109,35 @@ internal final class ONVIFAddressPersistenceTests: XCTestCase {
         XCTAssertEqual(try harness.savedFile(), fileBefore, "the entered address must not be rewritten")
     }
 
+    /// The camera was away for a moment, and the scan found it at an address the user
+    /// never entered, where its certificate can't match. That stopped the retries with
+    /// an error the user couldn't clear, although the saved address works again.
+    func testARefusedCertificateAtAnAddressNotSavedIsRetriedAtTheSavedOne() async throws {
+        let harness = try XCTUnwrap(fixture)
+        let found = "192.168.77.61"
+        harness.stub(host: found, .failing(with: .cancelled))
+        let source = try harness.addCamera(host: "porch-cam.local", port: 443, useHTTPS: true)
+        var params = try harness.params(for: source, scanResult: [ONVIFResolveFixture.device(host: found)])
+        let makeClient = params.environment.makeClient
+        params.environment.makeClient = { info, credentials in
+            let client = makeClient(info, credentials)
+            if info.host == found, let trust = try? TestCertificate.serverTrust() {
+                TestCertificate.present(trust, to: client.serverTrust)
+            }
+            return client
+        }
+
+        let result = try await StreamCoordinator.attemptONVIFResolve(params: params)
+
+        guard case .failure(let failure) = result else {
+            XCTFail("nothing answered")
+            return
+        }
+        XCTAssertFalse(failure.needsUserDecision, "retried")
+        XCTAssertFalse(failure.allowsStoredURI, "the camera was found elsewhere")
+        XCTAssertEqual((failure.error as? ONVIFError)?.isTransportFailure, true, "the saved address's error")
+    }
+
     /// A moved HTTPS camera is asked over HTTPS at its new address, and that address
     /// is saved with HTTPS and the saved port.
     func testMovedHTTPSCameraIsQueriedAndSavedOverHTTPS() async throws {

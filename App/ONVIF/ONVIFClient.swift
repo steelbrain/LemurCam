@@ -229,7 +229,18 @@ internal final class ONVIFClient: Sendable {
         guard let url = Self.serviceURL(host: host, port: port, useHTTPS: useHTTPS, path: path) else {
             throw ONVIFError.invalidURL
         }
+        do {
+            return try await send(request(to: url, body: body, signed: signed))
+        } catch let ONVIFError.networkError(_, code) where code == .networkConnectionLost {
+            // Many cameras close the connection a while after each reply without saying
+            // so, and the next request then goes out on a connection that is gone. Asked
+            // again on a new one, signed anew: a camera may refuse a nonce it has seen.
+            return try await send(request(to: url, body: body, signed: signed))
+        }
+    }
 
+    /// The POST of `body` to `url`, signed when `signed` and the client has credentials.
+    private func request(to url: URL, body: XMLKit.XMLElement, signed: Bool) async throws -> URLRequest {
         let envelope: String
         if signed, hasCredentials {
             envelope = requestEnvelope(body: body, clockOffset: try await deviceClockOffset())
@@ -241,29 +252,7 @@ internal final class ONVIFClient: Sendable {
         request.httpMethod = "POST"
         request.setValue("application/soap+xml; charset=utf-8", forHTTPHeaderField: "Content-Type")
         request.httpBody = Data(envelope.utf8)
-
-        return try await send(request)
-    }
-
-    /// Throws the error a reply stands for: `authenticationFailed` for HTTP 401, the
-    /// SOAP fault it carries (in any status), or its HTTP error status.
-    private func checkReply(_ data: Data, response: URLResponse) throws {
-        if let httpResponse = response as? HTTPURLResponse {
-            if httpResponse.statusCode == 401 {
-                throw ONVIFError.authenticationFailed
-            }
-            if httpResponse.statusCode >= 400 {
-                if let fault = extractSOAPFault(from: data) {
-                    throw ONVIFError.soapFault(fault)
-                }
-                throw ONVIFError.httpStatus(httpResponse.statusCode)
-            }
-        }
-
-        // Check for SOAP fault even in 200 responses
-        if let fault = extractSOAPFault(from: data) {
-            throw ONVIFError.soapFault(fault)
-        }
+        return request
     }
 
     /// Reads the response body, giving up once it exceeds `ONVIFXML.maxDocumentBytes`
@@ -300,6 +289,30 @@ internal final class ONVIFClient: Sendable {
             throw ONVIFError.networkError(error.localizedDescription)
         }
         return (data, response)
+    }
+}
+
+private extension ONVIFClient {
+    /// Throws the error a reply stands for: `authenticationFailed` for HTTP 401, the
+    /// SOAP fault it carries (in any status), or its HTTP error status. A redirect the
+    /// delegate refused is one too.
+    func checkReply(_ data: Data, response: URLResponse) throws {
+        if let httpResponse = response as? HTTPURLResponse {
+            if httpResponse.statusCode == 401 {
+                throw ONVIFError.authenticationFailed
+            }
+            if httpResponse.statusCode >= 300 {
+                if let fault = extractSOAPFault(from: data) {
+                    throw ONVIFError.soapFault(fault)
+                }
+                throw ONVIFError.httpStatus(httpResponse.statusCode)
+            }
+        }
+
+        // Check for SOAP fault even in 200 responses
+        if let fault = extractSOAPFault(from: data) {
+            throw ONVIFError.soapFault(fault)
+        }
     }
 }
 

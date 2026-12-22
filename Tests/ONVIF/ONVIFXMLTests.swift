@@ -83,6 +83,39 @@ internal final class ONVIFXMLTests: XCTestCase {
         }
     }
 
+    // MARK: - Namespaces
+
+    /// XMLKit copies every namespace in scope for each element that declares one: 60 KB
+    /// of these took 286 MB, and the 2 MB a reply may have would have taken far more.
+    func testManyNamespacesDeclaredAgainAndAgainAreRejected() {
+        let declared = (0..<1000).map { "xmlns:a\($0)=\"u\"" }.joined(separator: " ")
+        let children = String(repeating: "<c xmlns:b='u'/>", count: 1000)
+        XCTAssertThrowsError(try ONVIFXML.parse("<r \(declared)>\(children)</r>")) { error in
+            XCTAssertEqual(error as? ONVIFXML.Rejection, .tooLarge)
+        }
+    }
+
+    /// Some cameras declare all their namespaces on every element.
+    func testALargeReplyDeclaringItsNamespacesOnEveryElementParses() throws {
+        let declared = (0..<20).map { "xmlns:ns\($0)=\"http://www.onvif.org/ver10/schema/\($0)\"" }
+            .joined(separator: " ")
+        let profile = "<ns1:Profiles \(declared)>"
+            + String(repeating: "<ns1:Name \(declared)>Main</ns1:Name>", count: 10) + "</ns1:Profiles>"
+        let root = try ONVIFXML.parse("<r>\(String(repeating: profile, count: 64))</r>")
+        XCTAssertEqual(root.elementChildren.count, 64)
+    }
+
+    // MARK: - Not XML
+
+    /// XMLKit's own error has no text to show, and didn't lead to a scan for the camera.
+    func testWhatIsNotXMLIsMalformed() {
+        for reply in ["", "OK", "<html><body>Router<br></body></html>", "<r>", "<r></s>"] {
+            XCTAssertThrowsError(try ONVIFXML.parse(reply), reply) { error in
+                XCTAssertEqual(error as? ONVIFXML.Rejection, .malformed, reply)
+            }
+        }
+    }
+
     // MARK: - Network-facing parsers
 
     func testProbeMatchParserRejectsDeepReply() {

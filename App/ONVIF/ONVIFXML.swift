@@ -8,7 +8,9 @@ import XMLKit
 /// the LAN can answer a WS-Discovery probe, and every saved ONVIF camera is contacted
 /// at launch, so a hostile document would crash the app on every launch. `parse` caps
 /// the document size and measures element nesting with an iterative scan before XMLKit
-/// sees the text, and rejects anything over the limits.
+/// sees the text, and rejects anything over the limits. XMLKit also gives each element
+/// that declares a namespace its own copy of every namespace in scope there, so a reply
+/// of 127 KB made to exploit that took over 1 GB; the scan limits those copies too.
 internal enum ONVIFXML {
     /// Largest document accepted, in bytes. A GetProfiles reply from a 64-channel
     /// recorder is well under 1 MB; WS-Discovery replies fit in one UDP datagram.
@@ -17,6 +19,10 @@ internal enum ONVIFXML {
     /// Deepest element nesting accepted. SOAP replies from cameras nest about 10 to
     /// 15 levels; XMLKit's recursion stays far from the stack limit at this depth.
     static let maxElementDepth = 64
+
+    /// Most namespaces accepted in all the copies XMLKit makes together, about 16 MB. A
+    /// reply with 64 profiles that declares 20 namespaces anew on every element fits.
+    static let maxNamespaceCopies = 250_000
 
     enum Rejection: LocalizedError, Equatable {
         case tooLarge
@@ -49,10 +55,17 @@ internal enum ONVIFXML {
 
     private static func parseChecked(_ text: String) throws -> XMLKit.XMLElement {
         try checkStructure(text)
-        return try XMLKit.XMLElement.parse(text)
+        do {
+            return try XMLKit.XMLElement.parse(text)
+        } catch {
+            // One error for "not an ONVIF reply", which starts a scan for the camera
+            // (`ONVIFRediscovery.shouldRediscover`) and has text to show.
+            throw Rejection.malformed
+        }
     }
 
-    /// Throws unless every element in `text` nests at most `maxDepth` levels deep.
+    /// Throws unless every element in `text` nests at most `maxDepth` levels deep and
+    /// XMLKit copies at most `maxNamespaceCopies` namespaces for them.
     ///
     /// The scan walks the same `Character` sequence XMLKit's tokenizer walks and
     /// recognizes markup the same way (comments, CDATA, processing instructions, end
@@ -64,7 +77,9 @@ internal enum ONVIFXML {
     static func checkStructure(_ text: String, maxDepth: Int = maxElementDepth) throws {
         let chars = Array(text)
         var index = 0
-        var depth = 0
+        // Per open element, how many namespaces were declared on it and around it.
+        var namespacesInScope = [0]
+        var namespaceCopies = 0
         while index < chars.count {
             guard chars[index] == "<" else {
                 index += 1
@@ -72,31 +87,44 @@ internal enum ONVIFXML {
             }
             let markup = try scanMarkup(in: chars, at: index)
             index = markup.next
-            depth = max(0, depth + markup.depthChange)
-            if depth > maxDepth { throw Rejection.tooDeep }
+            let inScope = (namespacesInScope.last ?? 0) + markup.namespaceDeclarations
+            if markup.namespaceDeclarations > 0 { namespaceCopies += inScope }
+            if namespaceCopies > maxNamespaceCopies { throw Rejection.tooLarge }
+            if markup.depthChange > 0 { namespacesInScope.append(inScope) }
+            if markup.depthChange < 0, namespacesInScope.count > 1 { namespacesInScope.removeLast() }
+            if namespacesInScope.count - 1 > maxDepth { throw Rejection.tooDeep }
         }
+    }
+
+    private struct ScannedMarkup {
+        /// Where the markup ends.
+        let next: Int
+        /// How it changes the depth.
+        var depthChange = 0
+        var namespaceDeclarations = 0
     }
 
     /// Classifies the markup starting at the `<` at `index`, in the order XMLKit's
     /// tokenizer checks, and returns where it ends and how it changes the depth.
-    private static func scanMarkup(in chars: [Character], at index: Int) throws -> (next: Int, depthChange: Int) {
+    private static func scanMarkup(in chars: [Character], at index: Int) throws -> ScannedMarkup {
         if hasPrefix(chars, at: index, Markup.commentOpen) {
-            return (try end(of: Markup.commentClose, in: chars, from: index + Markup.commentOpen.count), 0)
+            return ScannedMarkup(
+                next: try end(of: Markup.commentClose, in: chars, from: index + Markup.commentOpen.count)
+            )
         }
         if hasPrefix(chars, at: index, Markup.cdataOpen) {
-            return (try end(of: Markup.cdataClose, in: chars, from: index + Markup.cdataOpen.count), 0)
+            return ScannedMarkup(next: try end(of: Markup.cdataClose, in: chars, from: index + Markup.cdataOpen.count))
         }
         if hasPrefix(chars, at: index, Markup.declarationOpen) {
             throw Rejection.unsupportedMarkup
         }
         if hasPrefix(chars, at: index, Markup.instructionOpen) {
-            return (try end(of: Markup.instructionClose, in: chars, from: index + 2), 0)
+            return ScannedMarkup(next: try end(of: Markup.instructionClose, in: chars, from: index + 2))
         }
         if hasPrefix(chars, at: index, Markup.endTagOpen) {
-            return (try end(of: Markup.tagClose, in: chars, from: index + 2), -1)
+            return ScannedMarkup(next: try end(of: Markup.tagClose, in: chars, from: index + 2), depthChange: -1)
         }
-        let tag = try endOfStartTag(in: chars, from: index + 1)
-        return (tag.next, tag.selfClosing ? 0 : 1)
+        return try scanStartTag(in: chars, from: index + 1)
     }
 
     private enum Markup {
@@ -109,6 +137,7 @@ internal enum ONVIFXML {
         static let instructionClose = Array("?>")
         static let endTagOpen = Array("</")
         static let tagClose = Array(">")
+        static let namespaceAttribute = Array("xmlns")
     }
 
     private static func hasPrefix(_ chars: [Character], at index: Int, _ prefix: [Character]) -> Bool {
@@ -130,8 +159,10 @@ internal enum ONVIFXML {
     }
 
     /// Finds the `>` that closes a start tag, skipping quoted attribute values (which
-    /// may contain `>`), and reports whether the tag closed with `/>`.
-    private static func endOfStartTag(in chars: [Character], from start: Int) throws -> (next: Int, selfClosing: Bool) {
+    /// may contain `>`). One that closed with `/>` leaves the depth as it is. Every
+    /// `xmlns` outside the quotes counts as a declaration, which is never too few.
+    private static func scanStartTag(in chars: [Character], from start: Int) throws -> ScannedMarkup {
+        var declarations = 0
         var quote: Character?
         var index = start
         while index < chars.count {
@@ -142,7 +173,11 @@ internal enum ONVIFXML {
                 quote = char
             } else if char == ">" {
                 let selfClosing = index > start && chars[index - 1] == "/"
-                return (index + 1, selfClosing)
+                return ScannedMarkup(
+                    next: index + 1, depthChange: selfClosing ? 0 : 1, namespaceDeclarations: declarations
+                )
+            } else if hasPrefix(chars, at: index, Markup.namespaceAttribute) {
+                declarations += 1
             }
             index += 1
         }

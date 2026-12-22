@@ -29,7 +29,11 @@ internal enum ONVIFLocalNetwork {
         if let literal = ONVIFDiscovery.normalizedIPAddress(host) {
             return ONVIFRediscovery.isLANAddress(literal) || literal == "::1" || literal.hasPrefix("127.")
         }
-        let name = host.lowercased()
+        // The name as the request's URL has it. Typed with the full-width dots of some
+        // input methods (`cam。example。com`), it has no `.` until it is in a URL.
+        let url = ONVIFClient.serviceURL(host: host, port: 80, useHTTPS: false, path: "")
+        let name = (url?.host() ?? host).lowercased()
+        if name != host.lowercased(), ONVIFDiscovery.normalizedIPAddress(name) != nil { return contains(name) }
         return name == "localhost" || !name.contains(".") || name.hasSuffix(".local") || name.hasSuffix(".local.")
     }
 

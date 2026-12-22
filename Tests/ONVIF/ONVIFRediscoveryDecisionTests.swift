@@ -14,6 +14,22 @@ internal final class ONVIFRediscoveryDecisionTests: XCTestCase {
         )
     }
 
+    /// A camera can write its UUID one way where the form read it and another way in its
+    /// scan replies, and was never found again after its address changed.
+    func testTheCameraIsFoundHoweverItsUUIDIsWritten() {
+        let found = [device(host: "192.168.1.31")]
+        for saved in [Self.uuid.uppercased(), "uuid:\(Self.uuid)", "urn:uuid:\(Self.uuid.uppercased())"] {
+            let info = ONVIFSourceInfo(deviceUUID: saved, host: "192.168.1.20", port: 80)
+            guard case .moved(let moved) = ONVIFRediscovery.outcome(for: info, among: found) else {
+                XCTFail(saved)
+                continue
+            }
+            XCTAssertEqual(moved.host, "192.168.1.31")
+        }
+        let other = ONVIFSourceInfo(deviceUUID: UUID().uuidString, host: "192.168.1.20", port: 80)
+        XCTAssertEqual(ONVIFRediscovery.outcome(for: other, among: found), .notFound)
+    }
+
     /// No answer, or an answer that is not this camera's ONVIF service (another device
     /// now at the address), triggers a scan wherever the camera is saved.
     func testWhichFailuresTriggerRediscovery() {

@@ -40,6 +40,15 @@ internal final class ONVIFLocalNetworkTests: XCTestCase {
         XCTAssertTrue(ONVIFLocalNetwork.contains("local"))
     }
 
+    /// Some input methods type `。` for a dot. The request's URL has a `.` there, so a
+    /// public host counted as a local name and got the login over plain HTTP, unasked.
+    func testAHostIsJudgedAsTheRequestsURLHasIt() {
+        XCTAssertFalse(ONVIFLocalNetwork.contains("cam\u{3002}example\u{3002}com"))
+        XCTAssertFalse(ONVIFLocalNetwork.contains("203\u{FF0E}0\u{FF0E}113\u{FF0E}5"))
+        XCTAssertTrue(ONVIFLocalNetwork.contains("192\u{3002}168\u{3002}1\u{3002}20"))
+        XCTAssertTrue(ONVIFLocalNetwork.contains("cam\u{3002}local"))
+    }
+
     func testHTTPSNeverNeedsTheAllowance() {
         for host in ["203.0.113.5", "camera.example.com", "2001:db8::1", "192.168.1.20"] {
             XCTAssertFalse(ONVIFLocalNetwork.needsPlainHTTPAllowance(host: host, useHTTPS: true), host)

@@ -75,7 +75,9 @@ internal enum ONVIFServerTrust {
 /// `ONVIFServerTrust` decides, and keeps the certificate it last refused, which the
 /// failed request reports (`ONVIFError.certificateNotTrusted`). A refused challenge
 /// is cancelled, so no request body, and with it no WS-Security header, is sent.
-internal final class ONVIFServerTrustDelegate: NSObject, URLSessionDelegate, Sendable {
+/// It also refuses redirects to another address, which the checks before a request
+/// (`ONVIFLocalNetwork`) never see.
+internal final class ONVIFServerTrustDelegate: NSObject, URLSessionTaskDelegate, Sendable {
     private let host: String
     private let pin: CertificateFingerprint?
     private let refused = OSAllocatedUnfairLock<ONVIFCertificateProblem?>(initialState: nil)
@@ -114,5 +116,40 @@ internal final class ONVIFServerTrustDelegate: NSObject, URLSessionDelegate, Sen
             Log.app.info("Refused the certificate of the ONVIF camera at \(host)")
             completionHandler(.cancelAuthenticationChallenge, nil)
         }
+    }
+
+    /// `URLSession.bytes(for:)`, which the client uses, asks about the certificate only
+    /// here (macOS 27), so with the method above alone the user was never asked, and a
+    /// certificate they had trusted was refused.
+    func urlSession(
+        _ session: URLSession, task _: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
+        completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+        urlSession(session, didReceive: challenge, completionHandler: completionHandler)
+    }
+
+    /// Follows a redirect only to another path at the same address. One elsewhere
+    /// resent the signed request to any host it named, over plain HTTP too; refused,
+    /// the redirect itself is the reply.
+    func urlSession(
+        _: URLSession, task: URLSessionTask, willPerformHTTPRedirection _: HTTPURLResponse,
+        newRequest request: URLRequest,
+        // swiftlint:disable:next unneeded_escaping
+        completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        let staysAtCamera = Self.isSameAddress(task.originalRequest?.url, request.url)
+        if !staysAtCamera { Log.app.info("Refused a redirect from the ONVIF camera at \(host)") }
+        completionHandler(staysAtCamera ? request : nil)
+    }
+
+    static func isSameAddress(_ first: URL?, _ second: URL?) -> Bool {
+        guard let first, let second else { return false }
+        return first.scheme?.lowercased() == second.scheme?.lowercased()
+            && first.host()?.lowercased() == second.host()?.lowercased()
+            && port(of: first) == port(of: second)
+    }
+
+    private static func port(of url: URL) -> Int {
+        url.port ?? (url.scheme?.lowercased() == "https" ? 443 : 80)
     }
 }

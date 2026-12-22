@@ -199,8 +199,9 @@ extension StreamCoordinator {
     /// login, a SOAP fault or another device's answer, only once the camera answered
     /// there); otherwise it is used for this connection only. A failure carries the
     /// error from the saved address, unless the camera was found elsewhere and failed
-    /// there, which the failure records (`ONVIFResolveFailure.cameraMoved`), as
-    /// `progress` does as soon as the scan found it there. Throws only when cancelled.
+    /// there (see `connect(movedTo:after:params:)` for the exception), which the failure
+    /// records (`ONVIFResolveFailure.cameraMoved`), as `progress` does as soon as the
+    /// scan found it there. Throws only when cancelled.
     static func attemptONVIFResolve(
         params: ONVIFResolveParams, progress: ONVIFResolveProgress = ONVIFResolveProgress()
     ) async throws -> ONVIFStreamURIResult {
@@ -285,7 +286,13 @@ extension StreamCoordinator {
             if save, saveOnceAnswered {
                 Log.rtsp.info("Keeping the saved address for '\(params.sourceName)': the camera found did not answer")
             }
-            return .failure(ONVIFResolveFailure(error, cameraMoved: true))
+            let failure = ONVIFResolveFailure(error, cameraMoved: true)
+            // The user can't decide about an address the camera isn't saved at (the forms
+            // ask at the saved one), and the saved one may answer the next time.
+            guard save || !failure.needsUserDecision else {
+                return .failure(ONVIFResolveFailure(savedAddressError, cameraMoved: true))
+            }
+            return .failure(failure)
         }
     }
 
