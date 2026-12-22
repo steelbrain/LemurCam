@@ -114,6 +114,13 @@ _Static_assert((LEMUR_AUDIO_RING_CAPACITY_FRAMES &
 // last 30 to 60 s. Stalls that keep coming within that time are then absorbed as
 // they are, with no trimming, while the cushion a one-off stall left behind is
 // still trimmed, in one skip, once that stall has aged out.
+//
+// Trimming only ever lowers the backlog, so the cushion has to be built first. A
+// reader that played frames as soon as they came started with next to none: it
+// clicked through the first seconds, and a camera whose clock runs a little slow
+// brought the clicks back again and again. So at the start of a session, and again
+// after each read that ran short, the consumer plays silence until the ring holds the
+// backlog the pacer keeps, plus the read itself.
 
 /// Backlog the consumer trims down to: 2400 frames = 50 ms at 48 kHz, enough to
 /// ride out LAN/Wi-Fi packet jitter without audible underruns.
@@ -137,6 +144,14 @@ _Static_assert(LEMUR_AUDIO_RING_TARGET_FRAMES < LEMUR_AUDIO_RING_HIGH_WATER_FRAM
 _Static_assert(LEMUR_AUDIO_RING_HIGH_WATER_FRAMES + LEMUR_AUDIO_RING_RESERVE_MAX_FRAMES <
                    LEMUR_AUDIO_RING_CAPACITY_FRAMES,
                "the learned reserve must leave the trim point below the ring capacity");
+/// Largest read that waits for the cushion (4096 frames, the largest IO buffer a
+/// client normally picks). A larger one plays what there is, so waiting can never need
+/// more frames than the ring holds.
+#define LEMUR_AUDIO_RING_FILL_READ_MAX_FRAMES 4096u
+_Static_assert(LEMUR_AUDIO_RING_TARGET_FRAMES + LEMUR_AUDIO_RING_RESERVE_MAX_FRAMES +
+                       LEMUR_AUDIO_RING_FILL_READ_MAX_FRAMES <
+                   LEMUR_AUDIO_RING_CAPACITY_FRAMES,
+               "the cushion waited for must fit in the ring");
 
 /// Lock-free single-producer / single-consumer ring of interleaved Float32 PCM.
 ///
@@ -310,6 +325,7 @@ typedef struct {
     uint32_t reserve;         // reserve the current period's gaps need
     uint32_t previousReserve; // reserve the previous period's gaps needed
     uint32_t periodWindows;   // windows completed in the current period
+    uint32_t filling;         // 1 while playing silence until the cushion is there
 } LemurAudioRingPacer;
 
 /// Start a new measuring window; the reserve and write tracking carry over.
@@ -319,7 +335,8 @@ static inline void lemur_ring_pacer_new_window(LemurAudioRingPacer *pacer) {
     pacer->windowGap = 0;
 }
 
-/// Forget everything, including the reserve (a new IO session).
+/// Forget everything, including the reserve, and fill the cushion before playing (a
+/// new IO session).
 static inline void lemur_ring_pacer_reset(LemurAudioRingPacer *pacer) {
     lemur_ring_pacer_new_window(pacer);
     pacer->lastWrite = 0;
@@ -327,6 +344,7 @@ static inline void lemur_ring_pacer_reset(LemurAudioRingPacer *pacer) {
     pacer->reserve = 0;
     pacer->previousReserve = 0;
     pacer->periodWindows = 0;
+    pacer->filling = 1;
 }
 
 /// Backlog the pacer trims down to: the target plus the reserve, clamped so the
@@ -377,6 +395,22 @@ static inline void lemur_ring_pacer_learn(LemurAudioRingPacer *pacer) {
     }
 }
 
+/// Whether a read of `frames` frames with `d` frames in the ring plays silence, and
+/// leaves them there, because the cushion is still filling (see the latency policy
+/// above). It doesn't wait once the producer has been quiet for longer than the cushion
+/// covers: what is left is the end of the audio, and playing it leaves nothing to wait
+/// for. `sinceWrite` already counts this read, during which more may still arrive.
+static inline int lemur_ring_pacer_waits(LemurAudioRingPacer *pacer,
+                                         uint32_t d,
+                                         uint32_t frames) {
+    uint32_t keep = lemur_ring_pacer_keep(pacer);
+    if (pacer->filling && (frames > LEMUR_AUDIO_RING_FILL_READ_MAX_FRAMES ||
+                           d >= keep + frames || pacer->sinceWrite > keep + frames)) {
+        pacer->filling = 0;
+    }
+    return pacer->filling != 0;
+}
+
 /// Applies the latency policy to a read of `frames` frames at in-range indices
 /// (w, r) and returns the read position to use. Pure index math, real-time safe.
 static inline uint32_t lemur_ring_pace(LemurAudioRingPacer *pacer,
@@ -384,7 +418,6 @@ static inline uint32_t lemur_ring_pace(LemurAudioRingPacer *pacer,
                                        uint32_t r,
                                        uint32_t frames) {
     uint32_t d = w - r;
-    lemur_ring_pacer_track_writes(pacer, w, frames);
     if (d >= LEMUR_AUDIO_RING_CAPACITY_FRAMES) {
         // Full: the producer is dropping the newest audio. Drop the oldest
         // instead, leaving the kept backlog behind after this read (a read
@@ -417,9 +450,9 @@ static inline uint32_t lemur_ring_pace(LemurAudioRingPacer *pacer,
 /// CONSUMER (real-time safe): read exactly `frames` frames into `dst`, zero-
 /// filling any shortfall (underrun => silence). Returns frames actually copied
 /// from the ring (the remainder, if any, was zero-filled). With a non-NULL
-/// `pacer` the backlog is held near LEMUR_AUDIO_RING_TARGET_FRAMES plus the
-/// reserve recent stalls need (see the latency policy above); with NULL every
-/// buffered frame is played in order.
+/// `pacer` the backlog is filled to and held near LEMUR_AUDIO_RING_TARGET_FRAMES
+/// plus the reserve recent stalls need (see the latency policy above); with NULL
+/// every buffered frame is played in order.
 /// Out-of-range indices move the read position to the write head, so the read
 /// returns silence instead of replaying whatever the slots hold.
 static inline uint32_t lemur_ring_read_paced(LemurAudioRing *ring,
@@ -429,16 +462,24 @@ static inline uint32_t lemur_ring_read_paced(LemurAudioRing *ring,
     uint32_t w = ring->writeIndex;
     atomic_thread_fence(memory_order_acquire);
     uint32_t r = ring->readIndex;
+    int waits = 0;
     if (w - r > LEMUR_AUDIO_RING_CAPACITY_FRAMES) {
         r = w;
         if (pacer != NULL) {
             lemur_ring_pacer_reset(pacer);
         }
     } else if (pacer != NULL) {
-        r = lemur_ring_pace(pacer, w, r, frames);
+        lemur_ring_pacer_track_writes(pacer, w, frames);
+        waits = lemur_ring_pacer_waits(pacer, w - r, frames);
+        if (!waits) {
+            r = lemur_ring_pace(pacer, w, r, frames);
+        }
     }
-    uint32_t avail = w - r;
+    uint32_t avail = waits ? 0u : w - r;
     uint32_t n = frames < avail ? frames : avail;
+    if (n < frames && pacer != NULL) {
+        pacer->filling = 1;
+    }
     for (uint32_t i = 0; i < n; i++) {
         uint32_t slot = (r + i) & LEMUR_AUDIO_RING_INDEX_MASK;
         for (uint32_t c = 0; c < LEMUR_AUDIO_CHANNELS; c++) {

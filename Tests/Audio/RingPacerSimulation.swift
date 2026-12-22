@@ -5,7 +5,8 @@
 /// Producer/consumer simulation of the paced ring in frame time, shared by the pacer
 /// test classes. Frames carry consecutive sequence numbers (from 1, so 0 means
 /// underrun silence); the consumer counts every jump in the sequence it plays, which
-/// is exactly a trim, and every run of short reads, which is an audible gap.
+/// is exactly a trim, and every run of short reads, which is an audible gap. Silence
+/// before the first frame played is the cushion filling (`startSilence`), not a gap.
 internal final class RingPacerSimulation {
     private typealias Support = RingTestSupport
 
@@ -16,6 +17,8 @@ internal final class RingPacerSimulation {
     private(set) var skips = 0
     private(set) var underrunFrames = 0
     private(set) var gaps = 0
+    /// Frames of silence before the first frame played.
+    private(set) var startSilence = 0
     /// Highest backlog left after a read since `resetMaxBacklog`.
     private(set) var maxBacklog = 0
     private var inGap = false
@@ -44,8 +47,10 @@ internal final class RingPacerSimulation {
                 ? lemur_ring_read_paced(ring, &pacer, buffer.baseAddress, UInt32(frames))
                 : lemur_ring_read(ring, buffer.baseAddress, UInt32(frames))
         }
-        underrunFrames += frames - Int(copied)
-        if Int(copied) < frames {
+        if lastPlayed == 0, copied == 0 {
+            startSilence += frames
+        } else if Int(copied) < frames {
+            underrunFrames += frames - Int(copied)
             if !inGap { gaps += 1 }
             inGap = true
         } else {

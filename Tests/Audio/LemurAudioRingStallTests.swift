@@ -37,8 +37,8 @@ internal final class LemurAudioRingStallTests: XCTestCase {
         }
         XCTAssertGreaterThan(unpaced.gaps, 0, "the first stall is always heard", file: file, line: line)
         XCTAssertLessThanOrEqual(unpaced.gaps, 2, "its backlog absorbs the later stalls", file: file, line: line)
-        XCTAssertEqual(paced.gaps, unpaced.gaps, file: file, line: line)
-        XCTAssertEqual(paced.underrunFrames, unpaced.underrunFrames, file: file, line: line)
+        XCTAssertLessThanOrEqual(paced.gaps, unpaced.gaps, file: file, line: line)
+        XCTAssertLessThanOrEqual(paced.underrunFrames, unpaced.underrunFrames, file: file, line: line)
         XCTAssertEqual(paced.skips, 0, file: file, line: line)
     }
 
