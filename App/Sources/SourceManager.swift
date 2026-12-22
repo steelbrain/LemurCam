@@ -70,9 +70,10 @@ internal final class SourceManager {
         for source in sources {
             connectionStatuses[source.id] = .disconnected
         }
-        if let stored = UserDefaults.standard.string(forKey: LemurCamConfig.activeSourceKey),
-           let id = UUID(uuidString: stored),
-           sources.contains(where: { $0.id == id }) {
+        let stored = UserDefaults.standard.string(forKey: LemurCamConfig.activeSourceKey)
+        if stored == Self.noActiveSource {
+            activeSourceID = nil
+        } else if let id = stored.flatMap(UUID.init(uuidString:)), sources.contains(where: { $0.id == id }) {
             activeSourceID = id
         } else {
             activeSourceID = sources.first?.id
@@ -320,16 +321,22 @@ internal final class SourceManager {
         storage.save(sources)
         lastSaveFailed = storage.lastSaveFailed
     }
-
-    /// Not while saving is refused: the saved file lists last session's cameras, and
-    /// the camera picked now need not be one of them.
-    private func persistActiveSource() {
-        guard saveRefusal == nil else { return }
-        UserDefaults.standard.set(activeSourceID?.uuidString, forKey: LemurCamConfig.activeSourceKey)
-    }
 }
 
 private extension SourceManager {
+    /// Not while saving is refused: the saved file lists last session's cameras, and
+    /// the camera picked now need not be one of them.
+    func persistActiveSource() {
+        guard saveRefusal == nil else { return }
+        let stored = activeSourceID?.uuidString ?? Self.noActiveSource
+        UserDefaults.standard.set(stored, forKey: LemurCamConfig.activeSourceKey)
+    }
+
+    /// Stored as the active camera when there is none, because the user picked "None".
+    /// Without a stored value, `load()` picks the first camera, so removing the value
+    /// instead turned a camera back on at the next launch.
+    static var noActiveSource: String { "" }
+
     func checkChangesAllowed() throws {
         if let saveRefusal { throw SaveRefusedError(refusal: saveRefusal) }
     }

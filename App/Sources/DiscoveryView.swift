@@ -292,6 +292,7 @@ private extension DiscoveryView {
         username = ""
         password = ""
         hasCredentials = false
+        cameraName = ""
         dropFetches()
         step = .credentials
     }
@@ -375,6 +376,7 @@ private extension DiscoveryView {
                 cameraName = "Camera"
             }
         }
+        saveError = nil
         step = .naming
     }
 

@@ -59,6 +59,16 @@ internal final class ONVIFURLInputTests: XCTestCase {
         )
     }
 
+    /// Connect moves the login into the credential fields; it was dropped without a word.
+    func testTheLoginInAnONVIFURLIsRead() {
+        let (url, login) = SourceCredentials.extractingLoginFromRTSPURL(
+            "http://admin:p%40ss@192.168.1.64:8080/onvif/device_service"
+        )
+        XCTAssertEqual(url, "http://192.168.1.64:8080/onvif/device_service")
+        XCTAssertEqual(login?.credentials, SourceCredentials(username: "admin", password: "p@ss"))
+        XCTAssertNil(SourceCredentials.extractingLoginFromRTSPURL("https://cam.local/onvif/device_service").login)
+    }
+
     func testAnIPv6HostMakesADeviceServiceURL() throws {
         let address = try ONVIFURLInput.address(in: "http://[fe80::1%25en0]:8080/onvif/device_service").get()
         let url = ONVIFClient.serviceURL(

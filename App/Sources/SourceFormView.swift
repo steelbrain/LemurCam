@@ -133,10 +133,8 @@ internal struct SourceFormView: View {
                     isProbing = false
                     onvifDetails.clear()
                     onvifHost = ""
-                    if resolvedType != nil {
-                        resolvedType = nil
-                        probeError = nil
-                    }
+                    resolvedType = nil
+                    probeError = nil
                 }
             if isProbing { probeProgressRow }
             if let probeError {
@@ -343,6 +341,14 @@ private extension SourceFormView {
             return
         }
         resolvedType = .rtsp
+        let cleaned = takeLogin(from: url)
+        if name.isEmpty { name = URLComponents(string: cleaned)?.host ?? "Camera" }
+    }
+
+    /// Moves the login in `url` into the credential fields and leaves the URL without
+    /// it, which is returned, in the URL field.
+    @discardableResult
+    func takeLogin(from url: String) -> String {
         let (cleaned, login) = SourceCredentials.extractingLoginFromRTSPURL(url)
         var fields = SourceFormCredentialFields(isEnabled: hasCredentials, username: username, password: password)
         fields.take(login)
@@ -350,9 +356,11 @@ private extension SourceFormView {
         username = fields.username
         password = fields.password
         urlFieldEdits.replace(&inputText, with: cleaned)
-        if name.isEmpty { name = URLComponents(string: cleaned)?.host ?? "Camera" }
+        return cleaned
     }
 
+    /// The login in the URL goes into the credential fields, as for an RTSP URL: it was
+    /// dropped without a word, and the camera refused the fetch.
     func handleDirectONVIF(_ urlString: String) {
         switch ONVIFURLInput.address(in: urlString) {
         case .failure(let problem):
@@ -364,6 +372,7 @@ private extension SourceFormView {
             onvifPort = address.port
             // Connect is for the camera at this URL, which need not be the one before.
             onvifDetails.clear(keepingAddressDecisions: sameAddress)
+            takeLogin(from: urlString)
             fetchProfiles()
         }
     }
@@ -382,7 +391,9 @@ private extension SourceFormView {
             isProbing = false
             switch result {
             case .success(let fetched): profilesFetched(fetched, at: address, ticket: ticket)
-            case .failure(let error): fetchFailed(error, ticket: ticket)
+            case .failure(let error):
+                onvifDetails.profilesFetchFailed(saved: onvifAddressEdits.savedDetails(at: address))
+                fetchFailed(error, ticket: ticket)
             }
         }
     }

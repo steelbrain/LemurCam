@@ -101,6 +101,28 @@ internal final class SourceFormONVIFDetailsTests: XCTestCase {
         XCTAssertEqual(form.serialNumber, "SN-A")
     }
 
+    /// Fetch Profiles failed at the saved address, for a camera that is off, say. With no
+    /// profile picked any more, Save stayed disabled, for a new name too.
+    func testAFailedFetchKeepsASavedCamerasProfile() {
+        let saved = SourceFormONVIFAddressEdits.SavedDetails(
+            selectedProfileToken: "main", streamURI: "rtsp://192.0.2.10/main",
+            deviceUUID: "urn:uuid:camera-a", serialNumber: "SN-A"
+        )
+        var form = SourceFormONVIFDetails(saved: saved)
+        form.trust(TestCertificate.otherFingerprint)
+
+        form.startFetchingProfiles()
+        form.profilesFetchFailed(saved: saved)
+
+        XCTAssertEqual(form.selectedProfileToken, "main")
+        XCTAssertEqual(form.streamURI, "rtsp://192.0.2.10/main")
+        XCTAssertEqual(form.pinnedCertificate, TestCertificate.otherFingerprint, "what the user decided stays")
+
+        form.startFetchingProfiles()
+        form.profilesFetchFailed(saved: nil)
+        XCTAssertNil(form.selectedProfileToken, "at another address there is no saved profile")
+    }
+
     /// Main is picked and its URL read; then Sub is picked and saved before its own
     /// fetch ends, or after it fails.
     func testPickingAnotherProfileClearsTheEarlierStreamURL() {
