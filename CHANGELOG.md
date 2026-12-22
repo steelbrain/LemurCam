@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.8
 
 ### Video and connections
 
