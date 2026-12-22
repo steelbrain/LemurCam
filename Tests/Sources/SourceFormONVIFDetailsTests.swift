@@ -123,6 +123,28 @@ internal final class SourceFormONVIFDetailsTests: XCTestCase {
         XCTAssertNil(form.selectedProfileToken, "at another address there is no saved profile")
     }
 
+    /// The user chose to use another device for the camera, and a later fetch failed: the
+    /// old camera's profile and stream URL must not be saved with the new one's identity.
+    func testAFailedFetchFromAnotherDeviceRestoresNothingOfTheSavedCamera() {
+        let saved = SourceFormONVIFAddressEdits.SavedDetails(
+            selectedProfileToken: "old-main", streamURI: "rtsp://192.0.2.10/old",
+            deviceUUID: "urn:uuid:2b9c0b1e-0000-4000-8000-00000000c0de", serialNumber: "SN-A"
+        )
+        var form = SourceFormONVIFDetails(saved: saved)
+        form.startFetchingProfiles()
+        form.profilesFetched(
+            Self.details(serial: "SN-B", endpointReference: "urn:uuid:5f0c3a2e-0000-4000-8000-000000000001"),
+            adoptingIdentity: true
+        )
+
+        form.startFetchingProfiles()
+        form.profilesFetchFailed(saved: saved)
+
+        XCTAssertNil(form.selectedProfileToken)
+        XCTAssertNil(form.streamURI)
+        XCTAssertEqual(form.serialNumber, "SN-B")
+    }
+
     /// Main is picked and its URL read; then Sub is picked and saved before its own
     /// fetch ends, or after it fails.
     func testPickingAnotherProfileClearsTheEarlierStreamURL() {

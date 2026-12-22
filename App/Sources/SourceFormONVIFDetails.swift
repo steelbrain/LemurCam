@@ -80,9 +80,13 @@ internal struct SourceFormONVIFDetails {
     /// The profiles couldn't be fetched. At the address the camera is saved at, where
     /// `saved` is what it was saved with, the profile it was saved with is picked again:
     /// without one, Save stayed disabled until a fetch worked or the form was reopened,
-    /// so a camera that was off couldn't even be renamed.
+    /// so a camera that was off couldn't even be renamed. Not once the user chose to use
+    /// another device for the camera: the saved profile is the old one's.
     mutating func profilesFetchFailed(saved: SourceFormONVIFAddressEdits.SavedDetails?) {
-        guard let saved else { return }
+        guard let saved, ONVIFDeviceIdentity.compare(
+            savedUUID: saved.deviceUUID, savedSerialNumber: saved.serialNumber,
+            reportedEndpointReference: deviceUUID, reportedSerialNumber: serialNumber
+        ) != .different else { return }
         selectedProfileToken = saved.selectedProfileToken
         streamURI = saved.streamURI
     }

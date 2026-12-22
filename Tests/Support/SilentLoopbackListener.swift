@@ -62,7 +62,41 @@ internal final class SilentLoopbackListener: Sendable {
         return String(bytes: line, encoding: .utf8)
     }
 
+    /// Takes connections until `close()` and answers the HTTP request on each with
+    /// `response`, then closes it. Returns at once; `onRequest` gets each request's text,
+    /// on a thread of its own.
+    func answerHTTP(with response: String, onRequest: @escaping @Sendable (String) -> Void) {
+        Thread.detachNewThread { [descriptor] in
+            while true {
+                let client = accept(descriptor, nil, nil)
+                guard client >= 0 else { return }
+                if let request = Self.readHTTPRequest(client) {
+                    onRequest(request)
+                    _ = response.withCString { send(client, $0, strlen($0), 0) }
+                }
+                Darwin.close(client)
+            }
+        }
+    }
+
+    private static func readHTTPRequest(_ client: Int32) -> String? {
+        var received: [UInt8] = []
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let count = recv(client, &buffer, buffer.count, 0)
+            guard count > 0 else { return nil }
+            received += buffer[..<count]
+            guard let text = String(bytes: received, encoding: .utf8),
+                  let headersEnd = text.range(of: "\r\n\r\n") else { continue }
+            let length = text[..<headersEnd.lowerBound].components(separatedBy: "\r\n")
+                .first { $0.lowercased().hasPrefix("content-length:") }
+                .flatMap { Int($0.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)) }
+            if text[headersEnd.upperBound...].utf8.count >= length ?? 0 { return text }
+        }
+    }
+
     func close() {
+        shutdown(descriptor, SHUT_RDWR)
         Darwin.close(descriptor)
     }
 }

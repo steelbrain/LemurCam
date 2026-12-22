@@ -92,6 +92,20 @@ internal final class ONVIFClientEdgeTests: XCTestCase {
         XCTAssertNil(parser.extractSOAPFault(from: Data(xml.utf8)))
     }
 
+    /// It goes into the log and the camera list; a camera sent as much as it liked.
+    func testALongFaultIsCutToOneShortLine() throws {
+        let parser = try XCTUnwrap(client)
+        func fault(_ text: String) -> String? {
+            let xml = soapEnvelope(body: "<s:Fault><s:Reason><s:Text>\(text)</s:Text></s:Reason></s:Fault>")
+            return parser.extractSOAPFault(from: Data(xml.utf8))
+        }
+        XCTAssertEqual(fault("The action\n   failed "), "The action failed")
+        let whole = String(repeating: "x", count: ONVIFClient.maxFaultLength)
+        XCTAssertEqual(fault(whole), whole)
+        XCTAssertEqual(fault(whole + "y\n" + whole), whole + "\u{2026}")
+        XCTAssertEqual(fault(String(repeating: "word ", count: 100_000))?.count, ONVIFClient.maxFaultLength + 1)
+    }
+
     // MARK: - Helpers
 
     private func soapEnvelope(body: String) -> String {

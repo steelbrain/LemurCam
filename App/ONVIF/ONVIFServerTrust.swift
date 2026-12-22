@@ -76,11 +76,18 @@ internal enum ONVIFServerTrust {
 /// failed request reports (`ONVIFError.certificateNotTrusted`). A refused challenge
 /// is cancelled, so no request body, and with it no WS-Security header, is sent.
 /// It also refuses redirects to another address, which the checks before a request
-/// (`ONVIFLocalNetwork`) never see.
+/// (`ONVIFLocalNetwork`) never see, and to answer a camera that asks for an HTTP login.
 internal final class ONVIFServerTrustDelegate: NSObject, URLSessionTaskDelegate, Sendable {
     private let host: String
     private let pin: CertificateFingerprint?
     private let refused = OSAllocatedUnfairLock<ONVIFCertificateProblem?>(initialState: nil)
+    private let askedForLogin = OSAllocatedUnfairLock(initialState: false)
+
+    /// How a camera can ask for an HTTP login (`WWW-Authenticate`).
+    private static let loginMethods = [
+        NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest,
+        NSURLAuthenticationMethodNTLM, NSURLAuthenticationMethodNegotiate
+    ]
 
     init(host: String, pin: CertificateFingerprint?) {
         self.host = host
@@ -92,14 +99,28 @@ internal final class ONVIFServerTrustDelegate: NSObject, URLSessionTaskDelegate,
         refused.withLock { $0 }
     }
 
+    /// Whether the camera answered a request with HTTP 401 and asked for an HTTP login,
+    /// which failed the request as cancelled.
+    var refusedHTTPLogin: Bool {
+        askedForLogin.withLock { $0 }
+    }
+
     func urlSession(
         _: URLSession, didReceive challenge: URLAuthenticationChallenge,
         // Called before this returns, but the protocol declares the handler escaping.
         // swiftlint:disable:next unneeded_escaping
         completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
     ) {
-        guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-              let trust = challenge.protectionSpace.serverTrust else {
+        let space = challenge.protectionSpace
+        if !space.isProxy(), Self.loginMethods.contains(space.authenticationMethod) {
+            // The login goes in the request (WS-Security), so there is none to give here.
+            // Any other answer without one makes URLSession send the request again: a
+            // wrong password then counted as two failed logins with the camera.
+            askedForLogin.withLock { $0 = true }
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust, let trust = space.serverTrust else {
             completionHandler(.performDefaultHandling, nil)
             return
         }

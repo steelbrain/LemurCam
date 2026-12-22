@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 import XMLKit
 
 private typealias XElement = XMLKit.XMLElement
@@ -10,12 +11,18 @@ internal final class ONVIFDiscovery: Sendable {
     private static let multicastAddress = "239.255.255.250"
     private static let multicastPort: UInt16 = 3702
 
+    /// Ends early, with what was found, when the calling task is cancelled.
     func scan() async -> [DiscoveredDevice] {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                let devices = Self.performScan()
-                continuation.resume(returning: devices)
+        let cancelled = OSAllocatedUnfairLock(initialState: false)
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let devices = Self.performScan { cancelled.withLock { $0 } }
+                    continuation.resume(returning: devices)
+                }
             }
+        } onCancel: {
+            cancelled.withLock { $0 = true }
         }
     }
 
@@ -24,7 +31,7 @@ internal final class ONVIFDiscovery: Sendable {
     /// Uses a plain UDP socket to send to the multicast address and receive
     /// unicast replies. This avoids joining the multicast group, which would
     /// trigger the macOS "accept incoming connections" firewall prompt.
-    private static func performScan() -> [DiscoveredDevice] {
+    private static func performScan(isCancelled: () -> Bool) -> [DiscoveredDevice] {
         let sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
         guard sock >= 0 else {
             Log.app.error("WS-Discovery: failed to create socket")
@@ -34,7 +41,8 @@ internal final class ONVIFDiscovery: Sendable {
 
         guard bindSocket(sock) else { return [] }
 
-        // Bounds each receive, so the scan ends at most this long after its deadline.
+        // Bounds each receive, so the scan ends at most this long after its deadline,
+        // or after it is cancelled.
         let receiveTimeout = Tuning.onvifDiscoveryReceiveTimeout
         let wholeSeconds = receiveTimeout.rounded(.down)
         var timeout = timeval(
@@ -45,7 +53,7 @@ internal final class ONVIFDiscovery: Sendable {
         let messageID = "uuid:\(UUID().uuidString)"
         guard sendProbe(sock, messageID: messageID) else { return [] }
 
-        return collectResponses(sock, messageID: messageID)
+        return collectResponses(sock, messageID: messageID, isCancelled: isCancelled)
     }
 
     private static func bindSocket(_ sock: Int32) -> Bool {
@@ -101,14 +109,19 @@ internal final class ONVIFDiscovery: Sendable {
         return true
     }
 
-    private static func collectResponses(_ sock: Int32, messageID: String) -> [DiscoveredDevice] {
+    /// Not private so tests can hand it a socket nothing answers on.
+    static func collectResponses(
+        _ sock: Int32, messageID: String, isCancelled: () -> Bool
+    ) -> [DiscoveredDevice] {
         var devices: [DiscoveredDevice] = []
         var seen: Set<String> = []
         var ignored = 0
         var buffer = [UInt8](repeating: 0, count: 65_536)
-        let deadline = Date().addingTimeInterval(Tuning.onvifDiscoveryScanDuration)
+        // Not the wall clock: set back during a scan, as after a wake, it kept the scan
+        // going for as long.
+        let deadline = ContinuousClock.now + .seconds(Tuning.onvifDiscoveryScanDuration)
 
-        while Date() < deadline {
+        while ContinuousClock.now < deadline, !isCancelled() {
             var senderAddr = sockaddr_in()
             var senderLen = socklen_t(MemoryLayout<sockaddr_in>.size)
 

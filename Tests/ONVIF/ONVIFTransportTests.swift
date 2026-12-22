@@ -20,7 +20,7 @@ internal final class ONVIFTransportTests: XCTestCase {
         let challenge = URLAuthenticationChallenge(
             protectionSpace: URLProtectionSpace(
                 host: "192.0.2.10", port: 443, protocol: NSURLProtectionSpaceHTTPS, realm: nil,
-                authenticationMethod: NSURLAuthenticationMethodHTTPBasic
+                authenticationMethod: NSURLAuthenticationMethodClientCertificate
             ),
             proposedCredential: nil, previousFailureCount: 0, failureResponse: nil, error: nil,
             sender: UnusedChallengeSender()

@@ -257,7 +257,8 @@ internal final class ONVIFClient: Sendable {
 
     /// Reads the response body, giving up once it exceeds `ONVIFXML.maxDocumentBytes`
     /// so a hostile or broken device cannot make the app buffer an unbounded body. A
-    /// request whose certificate the delegate refused fails with that certificate.
+    /// request whose certificate the delegate refused fails with that certificate. One
+    /// the camera answered by asking for an HTTP login returns the 401 that asked.
     private func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
         let bytes: URLSession.AsyncBytes
         let response: URLResponse
@@ -265,6 +266,11 @@ internal final class ONVIFClient: Sendable {
             (bytes, response) = try await session.bytes(for: request)
         } catch {
             if let refusal = serverTrust.lastRefusal { throw ONVIFError.certificateNotTrusted(refusal) }
+            if serverTrust.refusedHTTPLogin, (error as? URLError)?.code == .cancelled, !Task.isCancelled,
+               let url = request.url,
+               let reply = HTTPURLResponse(url: url, statusCode: 401, httpVersion: nil, headerFields: nil) {
+                return (Data(), reply)
+            }
             throw ONVIFError.networkError(error.localizedDescription, code: (error as? URLError)?.code)
         }
         let limit = ONVIFXML.maxDocumentBytes
@@ -390,6 +396,8 @@ internal extension ONVIFClient {
         )
     }
 
+    /// The reason a fault gives, on one line and at most `maxFaultLength` long: it goes
+    /// into the log and the camera list, and a camera can send up to 2 MB of it.
     func extractSOAPFault(from data: Data) -> String? {
         guard let root = try? ONVIFXML.parse(data) else { return nil }
         var faultReason: String?
@@ -398,6 +406,12 @@ internal extension ONVIFClient {
                 faultReason = text.getText()
             }
         }
-        return faultReason
+        return faultReason.map { reason in
+            let start = reason.prefix(4 * Self.maxFaultLength)
+            let line = start.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            return line.count <= Self.maxFaultLength ? line : line.prefix(Self.maxFaultLength) + "\u{2026}"
+        }
     }
+
+    static var maxFaultLength: Int { 200 }
 }

@@ -175,10 +175,25 @@ internal final class SourceEditOverMoveTests: XCTestCase {
         XCTAssertEqual(elsewhere.keepingMove(savedSince: asLoaded, now: moved), elsewhere)
     }
 
+    /// While the form was open, a scan found the old camera elsewhere, and the user chose
+    /// to use the device now at its address. Saved with the old camera's new address, the
+    /// new device's identity and profile went with the wrong camera.
+    func testADeviceChosenInTheFormKeepsTheAddressItAnsweredAt() {
+        var edited = Self.loaded
+        edited.deviceUUID = "urn:uuid:5f0c3a2e-0000-4000-8000-000000000001"
+        edited.serialNumber = "SN-2"
+        edited.streamURI = "rtsp://192.168.1.20:554/other"
+
+        let kept = SourceType.onvif(edited).keepingMove(
+            savedSince: .onvif(Self.loaded), now: .onvif(Self.movedTo())
+        )
+        XCTAssertEqual(kept, .onvif(edited))
+    }
+
     /// The form's own details stay: the move changes only the address and its URI.
     func testTheFormsOtherDetailsStay() {
         var edited = Self.loaded
-        edited.deviceUUID = "urn:uuid:5f0c3a2e-0000-4000-8000-000000000001"
+        edited.deviceUUID = "urn:uuid:2B9C0B1E-0000-4000-8000-00000000C0DE" // the same, as a fetch reported it
         edited.serialNumber = "SN-2"
         var moved = Self.movedTo()
         moved.streamURI = nil
