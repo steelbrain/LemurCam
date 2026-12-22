@@ -10,6 +10,18 @@
 - When a camera's stream fails, its last picture no longer covers the error in the preview.
 - LemurCam looks again for its virtual camera when macOS brings it back but can't yet say which device it is. The virtual camera could stay without a picture until LemurCam was restarted.
 - The preview in Settings no longer keeps a camera connected while LemurCam is hidden.
+- The picture of a camera or recorder whose pixels aren't square, such as many DVRs, has the right proportions. People looked too thin or too wide.
+- A camera that loses power or goes silent is noticed after 10 seconds. It could stay shown as connected, with a frozen picture, for 25 seconds.
+- Video from cameras and recorders that send only one full keyframe comes back after lost data. It stayed frozen until LemurCam connected again.
+- The video buffer fills up again after lost data. It could stay empty from then on, so each late frame showed as a stutter.
+- A camera that sets its clock back a little no longer adds delay for the rest of the stream.
+- The resolution shown for a camera follows a change made while it is streaming, and appears for cameras that don't announce it.
+
+### Microphone
+
+- The microphone no longer clicks in the first seconds of a recording, or again and again with a camera whose clock runs a little slow. It now starts about 60 ms after the first sound arrives.
+- A microphone driver locked in Finder can be updated and removed.
+- Turning on the microphone goes straight to asking for your approval when macOS reports an error for an approval that is still open.
 
 ### ONVIF cameras
 
@@ -23,16 +35,25 @@
 - You can save a camera's name or login after Fetch Profiles fails, such as when the camera is off.
 - Discover Cameras finds cameras on every network your Mac is on, such as cameras on an Ethernet network of their own while your Mac uses Wi-Fi. It searched one network only. A camera there that changed its address is found again too.
 - In Discover Cameras, going back and picking another camera no longer keeps the first one's name.
+- Cameras in Discover Cameras can be picked with the keyboard and with VoiceOver.
+- A wrong password is sent once to cameras that ask for an HTTP login. It was sent twice, which locks some cameras' accounts sooner.
+- A user name and password saved in the Host field by an older version move to the Keychain. They were saved in the cameras file and shown in the list.
+- Choosing to use another device for a camera saves that device's own address and profile, also when LemurCam found the old camera elsewhere in the meantime.
+- Looking for a camera no longer takes longer when your Mac's clock is set back meanwhile.
 
 ### Other
 
 - Picking None as the camera is remembered. The first camera was active again the next time LemurCam opened.
 - Shortcuts actions work when they have to open LemurCam first. They could find no cameras, and Switch Camera could do nothing.
-- Quit LemurCam and Restart LemurCam work while a window is asking something, such as when you add a camera.
-- Logging out, restarting or shutting down your Mac is no longer held up by the question whether to quit while the camera is in use.
+- Quit LemurCam, Restart LemurCam, Command-Q and Quit in the Dock work while a window is asking something, such as when you add a camera.
+- Logging out, restarting or shutting down your Mac is no longer held up by such a window, or by the question whether to quit while the camera is in use.
+- Renaming the camera in use, or saving it unchanged, no longer interrupts its picture.
+- When some of your saved cameras are damaged, Settings > Cameras says so and names the copy LemurCam kept. If the active camera is one of them, no other camera takes its place.
+- A camera extension you turned off after an update shows as turned off. LemurCam offered to repair it until the Mac was restarted.
 - LemurCam opens from Applications while a copy outside it is still showing its message to move it there.
 - LemurCam no longer asks you to restart your Mac when restarting the app is enough.
-- The Logs pane no longer slows LemurCam down once the log is full.
+- The Logs pane no longer slows LemurCam down once the log is full, and text selected there stays selected.
+- Help now says that a password some cameras want inside their address, such as `?password=…`, is saved with the address and not in the Keychain.
 - The Settings window opens in the middle of the screen the first time.
 - Fixed LemurCam crashing after it had been running for a while, from a few hours to several days. Each line it logged used a little more memory and made the next one slower, until one crashed the app.
 

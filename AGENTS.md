@@ -208,9 +208,11 @@ otherwise when the last consumer stops, so the app never changes the format
 under a running consumer. An app that picks its own format or frame rate on the
 source stream gets it at once, and keeps it until the next change. The
 extension scales the app's frames to the active resolution, letterboxed, with a
-`VTPixelTransferSession` and a pixel buffer pool per format, passes frames that
-already match through without a copy, and paces them to the active frame rate
-(`ExtensionDeviceRuntime`, `FramePacer`). The pacing keeps two frames of credit,
+`VTPixelTransferSession` and a pixel buffer pool per format (`SinkFrameScaler`),
+passes frames that already match through without a copy, and paces them to the
+active frame rate (`ExtensionDeviceRuntime`, `FramePacer`). A camera's pixels need
+not be square: take a picture's shape from its size and `PixelAspectRatio`
+together. The pacing keeps two frames of credit,
 so a camera at the active rate keeps every frame although its frames reach the
 extension with jitter, and a faster camera is thinned to the active rate. Its own
 placeholder is drawn at the active resolution.
@@ -226,7 +228,8 @@ pipeline measures it from the frames' RTP-derived timestamps
 rate (`JitterBufferSizing`). Each new connection starts at 30 fps until its rate is
 known. A changed rate is reported only once it held for several frames, and the drain
 timer goes on from its last tick: a rate that flips on timestamp jitter must not hold
-up or drop frames.
+up or drop frames. When the buffer runs dry it fills up again by sending the last frame
+once more on every fourth tick (`JitterRefill`).
 
 Decoded frames are put back in display order before the jitter buffer
 (`FrameDisplayOrder`, in the decoder's delivery gate), and only for a stream whose own
