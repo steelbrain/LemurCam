@@ -181,7 +181,7 @@ internal final class StreamCoordinator {
         previewStore.onDemandChanged = { [weak self] in
             guard let self else { return }
             self.frameDispatcher.setPreviewEnabled(self.previewStore.isPreviewEnabled)
-            self.demandChanged()
+            self.reconcileDemand()
         }
         micDemand.onUpdate = { [weak self] in
             self?.audioDemandChanged()
@@ -196,15 +196,11 @@ extension StreamCoordinator {
     /// consumer notification or the model reported it.
     func cameraConsumerChanged(active: Bool) {
         _hasConsumers = active
-        demandChanged()
+        reconcileDemand()
     }
 }
 
 private extension StreamCoordinator {
-    func demandChanged() {
-        reconcileDemand()
-    }
-
     /// Microphone demand changed. The ring's producing flag tracks the mic directly;
     /// the shared pipeline is then reconciled like any other demand source.
     func audioDemandChanged() {
@@ -236,16 +232,18 @@ private extension StreamCoordinator {
             cancelPipeline()
             frameDispatcher.reset()
             fallbackGenerator.stop()
-            showActiveSourceIdle()
+            showCurrentSourceIdle()
         }
     }
 
-    /// Nothing needs the stream, so it is down on purpose rather than failed: show
-    /// the active source as disconnected with no error, as a stream that ended is.
+    /// Nothing needs the current source's stream, so it is down on purpose rather than
+    /// failed: show it as disconnected with no error, as a stream that ended is.
     /// A silent cancel fires no state change, so the status would otherwise keep
     /// saying "Connected", or "Reconnecting…" for a retry that was just cancelled.
-    func showActiveSourceIdle() {
-        guard let sourceID = currentSourceID else { return }
+    func showCurrentSourceIdle() {
+        guard let sourceID = currentSourceID, sourceManager.sources.contains(where: { $0.id == sourceID }) else {
+            return
+        }
         sourceManager.updateErrorMessage(for: sourceID, message: nil)
         sourceManager.updateConnectionStatus(for: sourceID, status: .disconnected)
     }
@@ -289,12 +287,13 @@ private extension StreamCoordinator {
         // reconnect or ONVIF resolve, leaving the status at "Reconnecting" for good.
         if !force, activeID == currentSourceID, activeSource?.updatedAt == currentSourceUpdatedAt { return }
         cancelAllTasks()
+        if activeID != currentSourceID { showCurrentSourceIdle() } // the one switched away from
         currentSourceID = activeID
         currentSourceUpdatedAt = activeSource?.updatedAt
 
         guard hasDemand else {
             Log.rtsp.info("No demand — skipping RTSP connection")
-            showActiveSourceIdle()
+            showCurrentSourceIdle()
             return
         }
 
@@ -397,10 +396,7 @@ private extension StreamCoordinator {
         // already have started the next connection. It is stale: it must not mark
         // the source connected or failed, nor schedule a reconnect nothing needs.
         guard connection == currentConnection, lastDemand else { return }
-        if state != .streaming {
-            frameDispatcher.reset()
-            firstDecodedFrame.disarm()
-        }
+        if state != .streaming { dropFrames(streamEnded: state != .connecting) }
         guard let sourceID = currentSourceID else { return }
 
         let connectionStatus: ConnectionStatus
@@ -431,6 +427,14 @@ private extension StreamCoordinator {
         if connectionStatus == .error || state == .disconnected {
             scheduleRetry()
         }
+    }
+
+    /// A stream that ended can still have a preview frame on its way, which would cover
+    /// the error, so it lets none of the connection's frames through any more.
+    func dropFrames(streamEnded: Bool) {
+        if streamEnded { frameDispatcher.accept(nil) }
+        frameDispatcher.reset()
+        firstDecodedFrame.disarm()
     }
 
     func scheduleRetry() {
@@ -474,12 +478,6 @@ extension StreamCoordinator {
     /// The placeholder the app is sending to the virtual camera, if any.
     var placeholderMessage: String? {
         fallbackGenerator.placeholderMessage
-    }
-
-    /// Apply a camera consumer edge the way the extension's consumer notifications
-    /// do, without posting the system-wide notification.
-    func simulateCameraConsumerChange(active: Bool) {
-        cameraConsumerChanged(active: active)
     }
 
     /// Apply a microphone consumer edge the way the driver's consumer notifications

@@ -360,11 +360,7 @@ private extension RTSPStreamPipeline {
             watchdog.markFrameReceived(isKeyframe: frame.isKeyframe)
             guard let processed = stages.processor.process(frame) else { return }
             stages.video.updateFormatDescription(processed.formatDescription, isKeyframe: processed.isKeyframe)
-            stages.video.decode(
-                blockBuffer: processed.blockBuffer,
-                formatDescription: processed.formatDescription,
-                isKeyframe: processed.isKeyframe
-            )
+            stages.video.decode(processed, displayTime: frame.timestamp)
         case .audio(let frame):
             stages.audio?.decode(frame)
         default:

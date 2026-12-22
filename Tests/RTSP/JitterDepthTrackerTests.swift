@@ -50,6 +50,17 @@ internal final class JitterDepthTrackerTests: XCTestCase {
         XCTAssertEqual(record([10, 10, 10], into: &tracker), [0, 0, 4], "the low depth before reset is forgotten")
     }
 
+    /// A camera whose rate changed more often than a window lasts never finished one,
+    /// and kept the delay a burst had left.
+    func testChangingTheSizesDoesNotStartAnotherWindow() {
+        var tracker = JitterDepthTracker(windowTicks: 4, targetDepth: 6)
+        XCTAssertEqual(record([14, 13, 12], into: &tracker), [0, 0, 0])
+
+        tracker.retarget(windowTicks: 4, targetDepth: 5)
+
+        XCTAssertEqual(tracker.recordDrain(depth: 12), 7)
+    }
+
     func testWindowIsAtLeastOneTick() {
         var tracker = JitterDepthTracker(windowTicks: 0, targetDepth: 6)
 

@@ -20,6 +20,8 @@ internal final class JitterBuffer: Sendable {
         var isPrimed = false
         var sizing: JitterBufferSizing
         var depthTracker: JitterDepthTracker
+        /// When the drain timer last fired, or was armed if it hasn't since.
+        var lastTick = DispatchTime.now()
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -90,8 +92,11 @@ internal final class JitterBuffer: Sendable {
     /// Drain at `fps` from now on (held to `Tuning.jitterBufferMinDrainFPS`...
     /// `jitterBufferMaxDrainFPS`): the camera's frame rate, as measured from its
     /// frames' timestamps. The capacity, priming threshold and catch-up window scale
-    /// with it (`JitterBufferSizing`). A running drain timer is re-armed at the new
-    /// interval; frames beyond the new capacity are dropped, oldest first.
+    /// with it (`JitterBufferSizing`). A running drain timer goes on at the new
+    /// interval from its last tick, and the catch-up window goes on counting: starting
+    /// both over with each change held frames up, and a camera whose rate changed often
+    /// kept the delay that built up. Frames beyond the new capacity are dropped, oldest
+    /// first.
     func setDrainRate(_ fps: Double) {
         state.withLock { state in
             let sizing = JitterBufferSizing(
@@ -99,13 +104,13 @@ internal final class JitterBuffer: Sendable {
             )
             guard sizing != state.sizing else { return }
             state.sizing = sizing
-            state.depthTracker = Self.depthTracker(for: sizing)
+            state.depthTracker.retarget(windowTicks: sizing.catchUpWindowTicks, targetDepth: sizing.primingThreshold)
             if state.buffer.count > sizing.capacity {
                 state.buffer.removeFirst(state.buffer.count - sizing.capacity)
             }
             if state.drainTimer != nil {
                 state.drainTimer?.cancel()
-                state.drainTimer = makeDrainTimer(interval: sizing.drainInterval)
+                state.drainTimer = makeDrainTimer(interval: sizing.drainInterval, after: state.lastTick)
             } else {
                 primeIfReady(&state)
             }
@@ -182,13 +187,15 @@ internal final class JitterBuffer: Sendable {
               state.buffer.count >= state.sizing.primingThreshold else { return }
         state.isPrimed = true
         state.drainTimer?.cancel()
-        state.drainTimer = makeDrainTimer(interval: state.sizing.drainInterval)
+        state.lastTick = .now()
+        state.drainTimer = makeDrainTimer(interval: state.sizing.drainInterval, after: state.lastTick)
     }
 
-    private func makeDrainTimer(interval: TimeInterval) -> DispatchSourceTimer {
+    /// A timer that first fires one `interval` after `lastTick`, or now if that passed.
+    private func makeDrainTimer(interval: TimeInterval, after lastTick: DispatchTime) -> DispatchSourceTimer {
         let timer = DispatchSource.makeTimerSource(flags: .strict, queue: drainQueue)
         timer.schedule(
-            deadline: .now() + interval,
+            deadline: max(.now(), lastTick + interval),
             repeating: interval,
             leeway: .milliseconds(Tuning.jitterBufferTimerLeewayMs)
         )
@@ -202,6 +209,7 @@ internal final class JitterBuffer: Sendable {
             // A tick already under way when `setVideoBuffer` turned the buffer off and
             // cancelled the timer: frames now go on through `passOn`.
             guard !$0.sizing.passesThrough else { return nil }
+            $0.lastTick = .now()
             let next = $0.buffer.first
             if next != nil {
                 $0.buffer.removeFirst()
@@ -249,8 +257,8 @@ internal final class JitterBuffer: Sendable {
 /// excess is dropped. A window in which the depth fell to the target or below (a
 /// keyframe stall drained it) drops nothing.
 internal struct JitterDepthTracker: Sendable {
-    let windowTicks: Int
-    let targetDepth: Int
+    private(set) var windowTicks: Int
+    private(set) var targetDepth: Int
     private var ticks = 0
     private var lowestDepth = Int.max
 
@@ -268,6 +276,12 @@ internal struct JitterDepthTracker: Sendable {
         let excess = max(0, lowestDepth - targetDepth)
         reset()
         return excess
+    }
+
+    /// Judge the window under way, and those after it, by these sizes.
+    mutating func retarget(windowTicks: Int, targetDepth: Int) {
+        self.windowTicks = max(1, windowTicks)
+        self.targetDepth = targetDepth
     }
 
     mutating func reset() {

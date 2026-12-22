@@ -70,6 +70,23 @@ internal final class JitterBufferDrainRateTests: XCTestCase {
         XCTAssertEqual(buffer.drainRate, 25)
     }
 
+    /// Each change of the rate started the wait for the next frame over, so a camera whose
+    /// rate changed faster than its frames came stood still.
+    func testFramesKeepGoingOutWhileTheRateKeepsChanging() throws {
+        let sent = OSAllocatedUnfairLock(initialState: 0)
+        let buffer = JitterBuffer { _ in sent.withLock { $0 += 1 } }
+        try enqueue(Tuning.jitterBufferPrimingThreshold, into: buffer)
+
+        for change in 0..<60 {
+            buffer.setDrainRate(change.isMultiple(of: 2) ? 29 : 30)
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        buffer.reset()
+
+        // At least 0.6 s, or 17 frames; a busy machine may send fewer.
+        XCTAssertGreaterThan(sent.withLock { $0 }, 5)
+    }
+
     /// The drain timer runs at the rate set before priming, and is re-armed at a rate
     /// set while it runs.
     func testFramesGoOutAtTheSetRate() throws {

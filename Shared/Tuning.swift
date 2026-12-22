@@ -152,6 +152,11 @@ internal enum Tuning {
     /// drain rate off by more than this would repeat or drop a frame every few seconds.
     static let frameRateSettledChangeThreshold = 0.01
 
+    /// How many frames in a row must measure a changed rate before it is reported,
+    /// once a whole window is measured. A keyframe stamped late moves the measured rate
+    /// for a frame or two, while it is the newest or the oldest in the window.
+    static let frameRateConfirmationFrames = 15
+
     /// A gap (seconds) between two frames' timestamps beyond which the measurement
     /// starts over: the camera restarted its clock, or the stream was interrupted.
     static let frameRateDiscontinuity: Double = 5

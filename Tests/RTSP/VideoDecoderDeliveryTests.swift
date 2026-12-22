@@ -11,10 +11,10 @@ import XCTest
 /// on-device; the delivery gate is pure and tested here.
 internal final class VideoDecoderDeliveryTests: XCTestCase {
 
-    private func makePixelBuffer() throws -> CVPixelBuffer {
+    private func makePixelBuffer(width: Int = 16) throws -> CVPixelBuffer {
         var pixelBuffer: CVPixelBuffer?
         let status = CVPixelBufferCreate(
-            kCFAllocatorDefault, 16, 16, kCVPixelFormatType_32BGRA, nil, &pixelBuffer
+            kCFAllocatorDefault, width, 16, kCVPixelFormatType_32BGRA, nil, &pixelBuffer
         )
         XCTAssertEqual(status, kCVReturnSuccess)
         return try XCTUnwrap(pixelBuffer)
@@ -44,6 +44,26 @@ internal final class VideoDecoderDeliveryTests: XCTestCase {
         decoder.deliverIfActive(frame)
 
         XCTAssertEqual(counter.value, 1, "frames arriving after teardown must be suppressed")
+    }
+
+    /// VideoToolbox hands frames back in the order they were sent, which for a stream
+    /// with B-frames is not the order they are shown in (`FrameDisplayOrder`).
+    func testDeliversFramesOfAStreamWithBFramesInDisplayOrder() throws {
+        let decoder = VideoDecoder()
+        let widths = OSAllocatedUnfairLock<[Int]>(initialState: [])
+        decoder.onDecodedFrame = { frame in
+            let width = CVPixelBufferGetWidth(frame)
+            widths.withLock { $0.append(width) }
+        }
+
+        // The width says which frame it is, in display order.
+        for frame in [1, 4, 2, 3, 7, 5, 6, 10, 8, 9] {
+            decoder.deliverIfActive(
+                try makePixelBuffer(width: frame), displayTime: 1000 + Double(frame) / 30, mayReorder: true
+            )
+        }
+
+        XCTAssertEqual(widths.withLock { $0 }, [1, 4, 5, 6, 7, 8, 9])
     }
 }
 

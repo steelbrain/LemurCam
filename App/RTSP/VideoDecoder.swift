@@ -39,15 +39,18 @@ internal final class VideoDecoder {
         currentFormatDescription = created ? formatDescription : nil
     }
 
-    func decode(blockBuffer: CMBlockBuffer, formatDescription: CMVideoFormatDescription, isKeyframe: Bool) {
+    /// Decode `frame`, shown at `displayTime` (seconds on the camera's clock). Frames
+    /// are delivered in display order (`FrameDisplayOrder`).
+    func decode(_ frame: ProcessedFrame, displayTime: Double) {
         guard let session else { return }
 
         guard let sampleBuffer = makeSampleBuffer(
-            blockBuffer: blockBuffer,
-            formatDescription: formatDescription
+            blockBuffer: frame.blockBuffer,
+            formatDescription: frame.formatDescription
         ) else { return }
 
-        applySyncAttachment(to: sampleBuffer, isKeyframe: isKeyframe)
+        applySyncAttachment(to: sampleBuffer, isKeyframe: frame.isKeyframe)
+        let mayReorder = frame.mayReorder
 
         let decodeFlags: VTDecodeFrameFlags = [._EnableAsynchronousDecompression]
         let decodeStatus = VTDecompressionSessionDecodeFrame(
@@ -60,7 +63,7 @@ internal final class VideoDecoder {
                     Log.rtsp.error("Decode frame error: \(status)")
                 }
                 guard status == noErr, let pixelBuffer = imageBuffer else { return }
-                deliveryGate.deliverIfActive(pixelBuffer)
+                deliveryGate.deliverIfActive(pixelBuffer, displayTime: displayTime, mayReorder: mayReorder)
             }
         )
 
@@ -73,8 +76,8 @@ internal final class VideoDecoder {
     /// VideoToolbox output handler on its own thread; a frame that arrives after
     /// `tearDown()` (during reconnect/format change) is dropped instead of leaking into
     /// the pipeline that has already moved on.
-    func deliverIfActive(_ pixelBuffer: CVPixelBuffer) {
-        deliveryGate.deliverIfActive(pixelBuffer)
+    func deliverIfActive(_ pixelBuffer: CVPixelBuffer, displayTime: Double = 0, mayReorder: Bool = false) {
+        deliveryGate.deliverIfActive(pixelBuffer, displayTime: displayTime, mayReorder: mayReorder)
     }
 
     func tearDown() {
@@ -184,6 +187,7 @@ private final class VideoDecoderDeliveryGate: Sendable {
     private struct State: Sendable {
         var isActive = true
         var onDecodedFrame: (@Sendable (CVPixelBuffer) -> Void)?
+        var displayOrder = FrameDisplayOrder<SendablePixelBuffer>()
     }
 
     private let state = OSAllocatedUnfairLock<State>(initialState: State())
@@ -208,14 +212,20 @@ private final class VideoDecoderDeliveryGate: Sendable {
     func deactivate() {
         state.withLock {
             $0.isActive = false
+            $0.displayOrder = FrameDisplayOrder()
         }
     }
 
-    func deliverIfActive(_ pixelBuffer: CVPixelBuffer) {
-        let callback = state.withLock {
-            $0.isActive ? $0.onDecodedFrame : nil
+    func deliverIfActive(_ pixelBuffer: CVPixelBuffer, displayTime: Double, mayReorder: Bool) {
+        let decoded = SendablePixelBuffer(pixelBuffer)
+        let (callback, frames) = state.withLock { state in
+            guard state.isActive, let callback = state.onDecodedFrame else {
+                return (nil as (@Sendable (CVPixelBuffer) -> Void)?, [SendablePixelBuffer]())
+            }
+            return (callback, state.displayOrder.add(decoded, at: displayTime, mayReorder: mayReorder))
         }
-        callback?(pixelBuffer)
+        guard let callback else { return }
+        for frame in frames { frame.withValue(callback) }
     }
 }
 

@@ -49,6 +49,10 @@ internal final class StreamCoordinatorBackoffTests: XCTestCase {
         harness.coordinator.previewStore.isPreviewEnabled = true
         await connectThenDrop(camera, in: harness)
         await connectThenDrop(camera, in: harness)
+        // Demand goes and comes back, so the camera connects again at once.
+        harness.coordinator.previewStore.isPreviewEnabled = false
+        harness.coordinator.previewStore.isPreviewEnabled = true
+        XCTAssertEqual(harness.coordinator.reconnectFailures, 2)
 
         harness.pipeline.emit(.streaming)
         let connected = await waitUntil { harness.status(camera) == .connected }

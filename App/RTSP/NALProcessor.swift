@@ -5,6 +5,8 @@ internal struct ProcessedFrame {
     let blockBuffer: CMBlockBuffer
     let formatDescription: CMVideoFormatDescription
     let isKeyframe: Bool
+    /// The stream can send frames out of display order (`FrameDisplayOrder`).
+    let mayReorder: Bool
 }
 
 /// The fields of an IPCamKit `PublicVideoFrame` that `NALProcessor` reads. A plain
@@ -36,6 +38,9 @@ internal final class NALProcessor {
     private var vps: Data?
     private var formatDescription: CMVideoFormatDescription?
     private var receivedKeyframe = false
+    /// Whether the stream can send frames out of display order: an H.265 one says so
+    /// in its SPS, an H.264 one is known by its first B-frame.
+    private var mayReorder = false
     /// Set once "no format description" has been logged, so a stream without usable
     /// parameter sets logs it once instead of once per frame. Cleared when a format
     /// description is built, so losing it again logs again.
@@ -55,6 +60,7 @@ internal final class NALProcessor {
             return
         }
 
+        self.mayReorder = declaresReordering(sps: sps)
         self.formatDescription = buildFormatDescription(sps: sps, pps: pps, vps: vps)
         if let desc = self.formatDescription {
             let dims = CMVideoFormatDescriptionGetDimensions(desc)
@@ -104,10 +110,12 @@ internal final class NALProcessor {
         // Build CMBlockBuffer from filtered NALUs
         guard let blockBuffer = buildBlockBuffer(nalus: filteredNALUs) else { return nil }
 
+        noteReordering(in: filteredNALUs)
         return ProcessedFrame(
             blockBuffer: blockBuffer,
             formatDescription: formatDescription,
-            isKeyframe: frame.isKeyframe
+            isKeyframe: frame.isKeyframe,
+            mayReorder: mayReorder
         )
     }
 
@@ -121,9 +129,19 @@ internal final class NALProcessor {
         sps = newSPS
         pps = newPPS
         vps = frame.vps ?? vps
+        mayReorder = declaresReordering(sps: sps)
         setFormatDescription(buildFormatDescription(sps: sps, pps: pps, vps: vps))
         Log.rtsp.info("Parameter sets updated, rebuilt format description")
         return true
+    }
+
+    private func noteReordering(in nalus: [Data]) {
+        guard codec == .h264, !mayReorder else { return }
+        mayReorder = nalus.contains(where: FrameReordering.isH264BSlice)
+    }
+
+    private func declaresReordering(sps: Data) -> Bool {
+        codec == .h265 && (FrameReordering.maxH265ReorderedFrames(sps: sps) ?? 0) > 0
     }
 
     /// Rebuild from the stored parameter sets. IPCamKit reports parameter sets only

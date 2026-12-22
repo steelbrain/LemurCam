@@ -131,6 +131,14 @@ internal final class FakeStreamPipeline: StreamPipeline {
     }
 }
 
+extension StreamCoordinator {
+    /// Apply a camera consumer edge the way the extension's consumer notifications
+    /// do, without posting the system-wide notification.
+    func simulateCameraConsumerChange(active: Bool) {
+        cameraConsumerChanged(active: active)
+    }
+}
+
 /// Polls `condition` on the main actor until it holds or `timeout` passes, and
 /// returns whether it held. Lets the coordinator's main-actor tasks run in between.
 @MainActor
